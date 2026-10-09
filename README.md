@@ -2,7 +2,7 @@
 ___
 ![AudioPlayer](/img/mainScene.png "AudioPlayer")
 
-Java Audio Player(only wav format music file)
+Java Audio Player (only wav format music file)
 Audio Player will read all wav format music files on songs directory
 
 PS: if didn't have songs directory program will auto create one. <br>
@@ -11,11 +11,12 @@ Usage: double-click on jar file.
 ## Functions
 ___
 * This Audio Player will search the "songs" directory for all the WAV music files and list all the music in the left-side music list.
-* After you've chosen a song from the left select list, click the "Play" button at the bottom to play music, and "Stop" bottom will also activate.
+* After you've chosen a song from the left select list, click the "Play" button at the bottom to play music, and "Stop" button will also activate.
 * Loop check box will play current music over and over again if active.
-* If you add new song file into "songs" directory, click "Refresh Music List" bottom to refresh music list.
+* If you add new song file into "songs" directory, click "Refresh Music List" button to refresh music list.
 * Press Play button after selected music from music list, then Play button will change into Pause.
-* ~~You could use Keypad 0 or alpha 0 to pause or resume music play, and you could also be done by manual press "Pause" bottom (Once music start, "Play" bottom will turn into "Pause" bottom).~~
+* **Progress bar with time display**: Shows current playback time and total duration (MM:SS format). Drag the slider to seek to any position.
+* **Space key control**: Press Space to play/pause when music is playing or paused.
 
 ## Known Issue
 ___
@@ -30,4 +31,7 @@ ___
  * Refresh Music Play List (√)
  * Use Thread Pool to re-implement MusicControlPanel (√)
  * ~~Implement Key(KEYPAD 0 or number 0) to Play or Pause Music when Audio Window is on focus~~
+ * **Progress bar with seek functionality (√)**
+ * **Space key play/pause control (√)**
+ * Modern progress bar UI with gradient track and glow thumb (√)
  * More Feature(maybe)...
