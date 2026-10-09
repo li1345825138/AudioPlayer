@@ -19,6 +19,8 @@ import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
@@ -218,6 +220,25 @@ public class MusicControlPanel extends JPanel implements ActionListener {
 
         // this.addKeyListener(this);
         this.setFocusable(true);
+
+        // Add keyboard listener for space key to play/pause
+        this.addKeyListener(new KeyAdapter() {
+            @Override
+            public void keyPressed(KeyEvent e) {
+                if (e.getKeyCode() == KeyEvent.VK_SPACE) {
+                    // Only handle if music is playing or paused
+                    if (musicRunnable != null && (musicRunnable.isPlaying() || isPause)) {
+                        if (isPause) {
+                            // Resume from pause
+                            playPauseMusicBtn.doClick();
+                        } else {
+                            // Pause
+                            playPauseMusicBtn.doClick();
+                        }
+                    }
+                }
+            }
+        });
     }
 
     @Override

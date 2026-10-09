@@ -126,6 +126,7 @@ public class AudioStreamRunnable implements Runnable {
      * @return true clip is running, otherwise false
      */
     public synchronized boolean isPlaying() {
+       if (this.clip == null) return false;
        return this.clip.isRunning();
     }
 
