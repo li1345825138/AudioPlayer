@@ -28,6 +28,8 @@ public class MusicThreadMonitorRunnable implements Runnable {
         synchronized (this) {
             while (this.musicThread.isPlaying() || this.musicThread.isPause()){
                 try {
+                    // Update progress bar
+                    this.musicControlPanel.updateProgress();
                     this.wait(1000);
                 } catch (InterruptedException e) {
                     e.printStackTrace();
@@ -41,6 +43,7 @@ public class MusicThreadMonitorRunnable implements Runnable {
             this.musicControlPanel.getPlayPauseMusicBtn().setEnabled(true);
             this.musicControlPanel.getLoopCheckBox().setSelected(false);
             this.musicControlPanel.getLoopCheckBox().setEnabled(false);
+            this.musicControlPanel.resetProgress();
         }
     }
 }

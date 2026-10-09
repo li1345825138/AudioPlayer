@@ -146,6 +146,37 @@ public class AudioStreamRunnable implements Runnable {
     }
 
     /**
+     * Get current playback position in milliseconds
+     * @return current position in milliseconds, 0 if not playing
+     */
+    public long getCurrentPosition() {
+        if (this.clip == null) return 0;
+        return this.clip.getMicrosecondPosition() / 1000;
+    }
+
+    /**
+     * Get total duration of the audio clip in milliseconds
+     * @return total duration in milliseconds, 0 if not available
+     */
+    public long getTotalDuration() {
+        if (this.clip == null) return 0;
+        return this.clip.getMicrosecondLength() / 1000;
+    }
+
+    /**
+     * Set playback position in milliseconds
+     * @param position position in milliseconds
+     */
+    public void setPosition(long position) {
+        if (this.clip == null) return;
+        long microseconds = position * 1000;
+        if (microseconds < 0) microseconds = 0;
+        long maxMicros = this.clip.getMicrosecondLength();
+        if (microseconds > maxMicros) microseconds = maxMicros;
+        this.clip.setMicrosecondPosition(microseconds);
+    }
+
+    /**
      * stop the current playing music
      */
     public synchronized void stopMusic() {
