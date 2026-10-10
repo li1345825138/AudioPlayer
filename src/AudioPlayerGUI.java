@@ -19,6 +19,7 @@ public class AudioPlayerGUI extends JFrame {
         this.musicControlPanel = new MusicControlPanel("songs/");
         this.add(this.musicControlPanel);
     }
+
     /**
      * Constructor
      * Set up Music Player GUI
@@ -26,12 +27,13 @@ public class AudioPlayerGUI extends JFrame {
     public AudioPlayerGUI(Dimension screenSize) {
         setTitle("Java Audio Player");
         setDefaultCloseOperation(EXIT_ON_CLOSE);
-        setSize(581, 330);
+        setUpControlPanel();
+        // pack() 按面板的设计尺寸加上窗口边框算出真实窗口大小，免得把边框厚度写死
+        pack();
         int positionX = (screenSize.width - getWidth()) >> 1;
         int positionY = (screenSize.height - getHeight()) >> 1;
         setLocation(positionX, positionY);
         setResizable(false);
-        setUpControlPanel();
         setVisible(true);
     }
 

@@ -1,6 +1,4 @@
 import javax.swing.DefaultListModel;
-import javax.swing.JButton;
-import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
@@ -9,16 +7,16 @@ import javax.swing.JScrollPane;
 import javax.swing.JSlider;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
-import javax.swing.event.ChangeEvent;
-import javax.swing.event.ChangeListener;
+import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicSliderUI;
+import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Dimension;
+import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.event.ActionEvent;
-import java.awt.event.ActionListener;
+import java.awt.Rectangle;
+import java.awt.Shape;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -31,53 +29,77 @@ import java.util.concurrent.Executors;
 
 /**
  * Music Control Panel
- * Update from original MusicControlPanel Class
+ * Glassmorphism 外观的播放控制面板，见 docs/specs/2026-10-10-glassmorphism-ui-rebuild.md
+ *
+ * 面板只做两件事：把 PlaybackModel 的状态渲染出来，把用户操作翻译成模型迁移与音频引擎调用。
  *
  * @author li1345825138
  * @date 11/24/2022
  */
-public class MusicControlPanel extends JPanel implements ActionListener {
-    // Default Module set up for JList
+public class MusicControlPanel extends JPanel {
+
+    // ---- 设计尺寸，控件按原型的像素一比一摆放，见 docs/adr/2026-10-10-null-absolute-layout.md ----
+    private static final int DESIGN_WIDTH = 760;
+    private static final int DESIGN_HEIGHT = 380;
+
+    /** 左侧曲库列宽 */
+    private static final int LIST_WIDTH = 191;
+
+    /** 控制区内边距 */
+    private static final int CONTROL_PADDING = 30;
+
+    /** 控制区内容左右边界 */
+    private static final int CONTENT_LEFT = LIST_WIDTH + CONTROL_PADDING;
+    private static final int CONTENT_RIGHT = DESIGN_WIDTH - CONTROL_PADDING;
+    private static final int CONTENT_WIDTH = CONTENT_RIGHT - CONTENT_LEFT;
+
+    private static final String PLACEHOLDER = "<== Select Music From Left Side First";
+
+    /** 等引擎启动的上限，超出就当作启动失败 */
+    private static final long ENGINE_START_TIMEOUT_MS = 3000;
+
+    private final Theme theme = Theme.GLASSMORPHISM;
+
+    /** 曲库、选中曲目、播放状态、进度的唯一真相 */
+    private final PlaybackModel model = new PlaybackModel();
+
+    // ---- 左侧曲库 ----
     private DefaultListModel<String> defaultModule;
-
-    // Store all wav music file in list
     private JList<String> musicList;
-
-    // Scroll Panel to display value on musicList
     private JScrollPane musicListScrollPanel;
+    private GlassListCellRenderer listRenderer;
+    private JPanel listPanel;
+    private JLabel listHeading;
 
-    // display select music title
+    // ---- 控制区 ----
     private JLabel selectMusicTitle;
-
-    // Play and Pause Button (Pause function not implement yet)
-    private JButton playPauseMusicBtn;
-
-    // Stop current playing music
-    private JButton stopMusicBtn;
-
-    // Refresh Music List Button
-    private JButton refreshMusicListBtn;
-
-    // loop current playing music check box
-    private JCheckBox loopCheckBox;
-
-    // Progress bar components
+    private GlassIconButton previousMusicBtn;
+    private GlassIconButton playPauseMusicBtn;
+    private GlassIconButton nextMusicBtn;
+    private GlassIconButton stopMusicBtn;
+    private GlassCheckBox repeatCheckBox;
+    private GlassTextButton refreshMusicListBtn;
     private JSlider progressSlider;
     private JLabel currentTimeLabel;
     private JLabel totalTimeLabel;
-    private volatile boolean isSeeking = false;
 
-    // music files locate root path
-    private String musicPath;
+    private final Shape playIcon;
+    private final Shape pauseIcon;
 
-    // music virtual thread replace thread pool
-    private ExecutorService virtualMusicThreadService;
+    // ---- 音频 ----
+    private final String musicPath;
+    private final ExecutorService virtualMusicThreadService;
 
-    // music play thread
-    private AudioStreamRunnable musicRunnable;
+    private final Object engineLock = new Object();
 
-    // is current music thread pause
-    private volatile boolean isPause;
+    /** 当前播放会话，null 表示没有活跃的播放会话 */
+    private PlaybackSession currentSession;
+
+    /** 会话代号计数器。停止、切歌、收尾时自增，让在途的启动与旧监视线程一并失效 */
+    private long sessionCounter;
+
+    /** 面板自己同步列表选中项时置位，避免把程序性选中当成用户点击 */
+    private boolean syncingSelection;
 
     /**
      * Music Control Panel Constructor
@@ -85,11 +107,18 @@ public class MusicControlPanel extends JPanel implements ActionListener {
      */
     public MusicControlPanel(String musicsPath) {
         setLayout(null);
-        this.virtualMusicThreadService = Executors.newVirtualThreadPerTaskExecutor();
+        setOpaque(true);
+        setFocusable(true);
         this.musicPath = musicsPath;
-        this.isPause = false;
+        this.virtualMusicThreadService = Executors.newVirtualThreadPerTaskExecutor();
+        this.playIcon = Icons.play(theme.iconLargeSize);
+        this.pauseIcon = Icons.pause(theme.iconLargeSize);
         setUpComponents();
-        this.musicRunnable = new AudioStreamRunnable();
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+        return new Dimension(DESIGN_WIDTH, DESIGN_HEIGHT);
     }
 
     /**
@@ -113,249 +142,496 @@ public class MusicControlPanel extends JPanel implements ActionListener {
     /**
      * Set up all Component on Panel
      */
-    private void setUpComponents () {
-        // Set up Music List Panel
+    private void setUpComponents() {
+        setUpMusicList();
+        setUpTitle();
+        setUpMainControls();
+        setUpRefreshButton();
+        setUpProgressRow();
+        setUpKeyboard();
+        // 等所有控件都建好再刷状态，refreshControls 会碰到它们每一个
+        refreshControls();
+        renderProgress();
+    }
+
+    /** 左侧曲库列表：标题、自绘条目、细滚动条 */
+    private void setUpMusicList() {
         this.defaultModule = new DefaultListModel<>();
         String[] musicListNames = getMusicList();
-        if (musicListNames == null || musicListNames.length == 0) {
-            JOptionPane.showMessageDialog(this, "There is no wav music files on songs/ directory", "Warning", JOptionPane.WARNING_MESSAGE);
-        } else {
+        boolean hasMusic = musicListNames != null && musicListNames.length > 0;
+        if (hasMusic) {
             this.defaultModule.addAll(List.of(musicListNames));
         }
+        this.model.setLibrary(hasMusic ? List.of(musicListNames) : List.of());
+
+        this.listPanel = new JPanel(null);
+        this.listPanel.setOpaque(true);
+        this.listPanel.setBackground(theme.listSurface);
+        this.listPanel.setBounds(0, 0, LIST_WIDTH, DESIGN_HEIGHT);
+        this.add(this.listPanel);
+
+        this.listHeading = new JLabel("MUSIC LIBRARY");
+        this.listHeading.setFont(theme.fontListHeading);
+        this.listHeading.setForeground(theme.textMuted);
+        this.listHeading.setBounds(12, 12, LIST_WIDTH - 24, 14);
+        this.listPanel.add(this.listHeading);
+
+        this.listRenderer = new GlassListCellRenderer(theme);
+
         this.musicList = new JList<>(this.defaultModule);
         this.musicList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         this.musicList.setFocusable(false);
-        this.musicList.addListSelectionListener((e) -> this.selectMusicTitle.setText(this.musicList.getSelectedValue()));
-        this.musicListScrollPanel = new JScrollPane();
-        this.musicListScrollPanel.setViewportView(this.musicList);
-        this.musicListScrollPanel.setBounds(10, 10, 191, 261);
+        this.musicList.setOpaque(false);
+        this.musicList.setCellRenderer(this.listRenderer);
+        this.musicList.setFixedCellHeight(33);
+        this.musicList.addListSelectionListener(e -> {
+            if (e.getValueIsAdjusting() || syncingSelection) return;
+            int index = this.musicList.getSelectedIndex();
+            if (index < 0) return;
+            this.model.selectTrack(index);
+            syncTitle();
+            renderProgress();
+            refreshControls();
+        });
+        this.musicList.addMouseMotionListener(new MouseAdapter() {
+            @Override
+            public void mouseMoved(MouseEvent e) {
+                int index = musicList.locationToIndex(e.getPoint());
+                Rectangle bounds = index < 0 ? null : musicList.getCellBounds(index, index);
+                boolean inside = bounds != null && bounds.contains(e.getPoint());
+                listRenderer.setHoverIndex(inside ? index : -1);
+                musicList.repaint();
+            }
+        });
+        this.musicList.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseExited(MouseEvent e) {
+                listRenderer.setHoverIndex(-1);
+                musicList.repaint();
+            }
+        });
+
+        this.musicListScrollPanel = new JScrollPane(this.musicList);
+        this.musicListScrollPanel.setBounds(10, 32, LIST_WIDTH - 20, DESIGN_HEIGHT - 42);
+        this.musicListScrollPanel.setBorder(null);
+        this.musicListScrollPanel.setOpaque(false);
+        this.musicListScrollPanel.getViewport().setOpaque(false);
+        this.musicListScrollPanel.getVerticalScrollBar().setUI(new GlassScrollBarUI(theme));
+        this.musicListScrollPanel.getVerticalScrollBar().setUnitIncrement(16);
+        this.musicListScrollPanel.getVerticalScrollBar().setOpaque(false);
         this.musicListScrollPanel.setFocusable(false);
-        this.add(this.musicListScrollPanel);
+        this.listPanel.add(this.musicListScrollPanel);
 
-        // Set up Music Label, if one music been select from music panel, display music name
-        this.selectMusicTitle = new JLabel("<== Select Music From Left Side First");
-        this.selectMusicTitle.setBounds(230, 20, 331, 21);
+        if (!hasMusic) {
+            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
+                    "There is no wav music files on songs/ directory", "Warning", JOptionPane.WARNING_MESSAGE));
+        }
+    }
+
+    /** 曲目标题行 */
+    private void setUpTitle() {
+        this.selectMusicTitle = new JLabel(PLACEHOLDER);
+        this.selectMusicTitle.setFont(theme.fontTitle);
+        this.selectMusicTitle.setForeground(theme.textPrimary);
         this.selectMusicTitle.setHorizontalAlignment(SwingConstants.CENTER);
+        this.selectMusicTitle.setBounds(CONTENT_LEFT, theme.marginTop, CONTENT_WIDTH, 21);
         this.add(this.selectMusicTitle);
+    }
 
-        this.refreshMusicListBtn = new JButton("Refresh Music List");
-        this.refreshMusicListBtn.setFocusable(false);
-        this.refreshMusicListBtn.setBounds(250, 130, 171, 31);
-        this.refreshMusicListBtn.addActionListener(this);
-        this.add(this.refreshMusicListBtn);
+    /**
+     * 主控制行：上一首 | 播放/暂停 | 下一首 | 停止 | Repeat
+     * 按钮的 setBounds 从圆形本体位置回退 PAD，把阴影占的空白算进去。
+     */
+    private void setUpMainControls() {
+        int rowTop = 57;
+        int centerY = rowTop + theme.iconButtonLargeSize / 2;
+        int cursorX = CONTENT_LEFT;
+        int gap = 10;
 
-        this.playPauseMusicBtn = new JButton("Play");
-        this.playPauseMusicBtn.setFocusable(false);
-        this.playPauseMusicBtn.addActionListener(this);
-        this.playPauseMusicBtn.setBounds(250, 90, 81, 31);
+        this.previousMusicBtn = new GlassIconButton(theme, Icons.previous(theme.iconSize), theme.iconSize, false);
+        placeIconButton(this.previousMusicBtn, cursorX, rowTop);
+        this.previousMusicBtn.setToolTipText("Previous");
+        this.previousMusicBtn.addActionListener(e -> switchTrack(false));
+        this.add(this.previousMusicBtn);
+        cursorX += theme.iconButtonSize + gap;
+
+        this.playPauseMusicBtn = new GlassIconButton(theme, playIcon, theme.iconLargeSize, true);
+        placeIconButton(this.playPauseMusicBtn, cursorX, rowTop);
+        this.playPauseMusicBtn.setToolTipText("Play (Space)");
+        this.playPauseMusicBtn.addActionListener(e -> {
+            if (model.getState() == AudioStreamRunnable.MusicStatus.Playing) {
+                pausePlayback();
+            } else {
+                startPlayback();
+            }
+        });
         this.add(this.playPauseMusicBtn);
+        cursorX += theme.iconButtonLargeSize + gap;
 
-        this.stopMusicBtn = new JButton("Stop");
-        this.stopMusicBtn.setFocusable(false);
-        this.stopMusicBtn.setEnabled(false);
-        this.stopMusicBtn.addActionListener(this);
-        this.stopMusicBtn.setBounds(340, 90, 81, 31);
+        this.nextMusicBtn = new GlassIconButton(theme, Icons.next(theme.iconSize), theme.iconSize, false);
+        placeIconButton(this.nextMusicBtn, cursorX, rowTop);
+        this.nextMusicBtn.setToolTipText("Next");
+        this.nextMusicBtn.addActionListener(e -> switchTrack(true));
+        this.add(this.nextMusicBtn);
+        cursorX += theme.iconButtonSize + gap;
+
+        this.stopMusicBtn = new GlassIconButton(theme, Icons.stop(theme.iconSize), theme.iconSize, false);
+        placeIconButton(this.stopMusicBtn, cursorX, rowTop);
+        this.stopMusicBtn.setToolTipText("Stop");
+        this.stopMusicBtn.addActionListener(e -> stopPlayback());
         this.add(this.stopMusicBtn);
+        cursorX += theme.iconButtonSize + gap;
 
-        this.loopCheckBox = new JCheckBox("Repeat", false);
-        this.loopCheckBox.setFocusable(false);
-        this.loopCheckBox.setBounds(440, 90, 81, 21);
-        this.loopCheckBox.addActionListener(this);
-        this.loopCheckBox.setEnabled(false);
-        this.add(this.loopCheckBox);
+        this.repeatCheckBox = new GlassCheckBox(theme, "Repeat");
+        this.repeatCheckBox.addActionListener(e -> applyRepeat());
+        int checkHeight = this.repeatCheckBox.getPreferredSize().height;
+        this.repeatCheckBox.setBounds(cursorX, centerY - checkHeight / 2,
+                Math.max(120, this.repeatCheckBox.getPreferredSize().width), checkHeight);
+        this.add(this.repeatCheckBox);
+    }
 
-        // Set up Progress Bar with custom SeekBarUI
+    /** 按钮外框比圆形本体大一圈 PAD，这里按圆形本体左上角的位置摆按钮 */
+    private void placeIconButton(GlassIconButton button, int left, int top) {
+        Dimension size = button.getPreferredSize();
+        button.setBounds(left - GlassIconButton.PAD, top - GlassIconButton.PAD, size.width, size.height);
+    }
+
+    /** 刷新曲库按钮 */
+    private void setUpRefreshButton() {
+        this.refreshMusicListBtn = new GlassTextButton(theme, "Refresh Music List");
+        this.refreshMusicListBtn.addActionListener(e -> refreshMusicList());
+        Dimension size = this.refreshMusicListBtn.getPreferredSize();
+        this.refreshMusicListBtn.setBounds(CONTENT_LEFT, 125, size.width, size.height);
+        this.add(this.refreshMusicListBtn);
+    }
+
+    /** 底部进度行：当前时间 | 进度条 | 总时长 */
+    private void setUpProgressRow() {
+        int rowHeight = 32;
+        int rowTop = DESIGN_HEIGHT - theme.marginTop - rowHeight;
+        int labelWidth = 44;
+        int gap = 12;
+        int trackWidth = CONTENT_WIDTH - (labelWidth + gap) * 2;
+
         this.currentTimeLabel = new JLabel("0:00");
-        this.currentTimeLabel.setBounds(230, 172, 50, 21);
-        this.currentTimeLabel.setHorizontalAlignment(SwingConstants.CENTER);
-        this.currentTimeLabel.setFont(this.currentTimeLabel.getFont().deriveFont(11f));
+        this.currentTimeLabel.setFont(theme.fontMono);
+        this.currentTimeLabel.setForeground(theme.textMuted);
+        this.currentTimeLabel.setHorizontalAlignment(SwingConstants.RIGHT);
+        this.currentTimeLabel.setBounds(CONTENT_LEFT, rowTop + 6, labelWidth, 20);
         this.add(this.currentTimeLabel);
 
         this.progressSlider = new JSlider(0, 100, 0);
-        this.progressSlider.setUI(new SeekBarUI(this.progressSlider));
-        this.progressSlider.setBounds(280, 168, 241, 32);
+        this.progressSlider.setUI(new SeekBarUI(this.progressSlider, theme));
+        this.progressSlider.setBounds(CONTENT_LEFT + labelWidth + gap, rowTop, trackWidth, rowHeight);
         this.progressSlider.setFocusable(false);
         this.progressSlider.setEnabled(false);
         this.progressSlider.setOpaque(false);
-        this.progressSlider.addChangeListener(new ChangeListener() {
-            @Override
-            public void stateChanged(ChangeEvent e) {
-                if (!progressSlider.getValueIsAdjusting() && isSeeking && musicRunnable != null) {
-                    long totalDuration = musicRunnable.getTotalDuration();
-                    if (totalDuration > 0) {
-                        long newPosition = (long) ((progressSlider.getValue() / 100.0) * totalDuration);
-                        musicRunnable.setPosition(newPosition);
-                    }
-                    isSeeking = false;
-                }
-            }
+        // 拖动中让时间显示跟着手走，落位由 mouseReleased 交给模型
+        this.progressSlider.addChangeListener(e -> {
+            if (!model.isSeeking()) return;
+            long total = model.getDurationMs();
+            currentTimeLabel.setText(formatTime(Math.round(progressSlider.getValue() / 100.0 * total)));
         });
-        // Mouse listener to detect drag start/end
         this.progressSlider.addMouseListener(new MouseAdapter() {
             @Override
             public void mousePressed(MouseEvent e) {
-                isSeeking = true;
+                if (!progressSlider.isEnabled()) return;
+                model.beginSeek();
             }
+
             @Override
             public void mouseReleased(MouseEvent e) {
-                if (isSeeking) {
-                    isSeeking = false;
-                    if (musicRunnable != null) {
-                        long totalDuration = musicRunnable.getTotalDuration();
-                        if (totalDuration > 0) {
-                            long newPosition = (long) ((progressSlider.getValue() / 100.0) * totalDuration);
-                            musicRunnable.setPosition(newPosition);
-                        }
-                    }
+                if (!model.isSeeking()) return;
+                long total = model.getDurationMs();
+                long target = Math.round(progressSlider.getValue() / 100.0 * total);
+                model.endSeek(target);
+                PlaybackSession session = currentSession();
+                if (session != null) {
+                    AudioStreamRunnable engine = session.engine();
+                    virtualMusicThreadService.execute(() -> engine.setPosition(target));
                 }
+                renderProgress();
             }
         });
         this.add(this.progressSlider);
 
         this.totalTimeLabel = new JLabel("0:00");
-        this.totalTimeLabel.setBounds(525, 172, 50, 21);
-        this.totalTimeLabel.setHorizontalAlignment(SwingConstants.CENTER);
-        this.totalTimeLabel.setFont(this.totalTimeLabel.getFont().deriveFont(11f));
+        this.totalTimeLabel.setFont(theme.fontMono);
+        this.totalTimeLabel.setForeground(theme.textMuted);
+        this.totalTimeLabel.setHorizontalAlignment(SwingConstants.LEFT);
+        this.totalTimeLabel.setBounds(CONTENT_RIGHT - labelWidth, rowTop + 6, labelWidth, 20);
         this.add(this.totalTimeLabel);
+    }
 
-        // this.addKeyListener(this);
-        this.setFocusable(true);
-
-        // Add keyboard listener for space key to play/pause
+    /** 空格播放 / 暂停，与重构前一致：只在播放或暂停中生效 */
+    private void setUpKeyboard() {
         this.addKeyListener(new KeyAdapter() {
             @Override
             public void keyPressed(KeyEvent e) {
-                if (e.getKeyCode() == KeyEvent.VK_SPACE) {
-                    // Only handle if music is playing or paused
-                    if (musicRunnable != null && (musicRunnable.isPlaying() || isPause)) {
-                        if (isPause) {
-                            // Resume from pause
-                            playPauseMusicBtn.doClick();
-                        } else {
-                            // Pause
-                            playPauseMusicBtn.doClick();
-                        }
-                    }
+                if (e.getKeyCode() != KeyEvent.VK_SPACE) return;
+                if (model.getState() == AudioStreamRunnable.MusicStatus.Stop) return;
+                if (model.getState() == AudioStreamRunnable.MusicStatus.Playing) {
+                    pausePlayback();
+                } else {
+                    resumePlayback();
                 }
             }
         });
     }
 
-    @Override
-    public void actionPerformed(ActionEvent e) {
-        switch (e.getActionCommand()) {
-            case "Play" -> {
-                if (this.selectMusicTitle.getText() == null || this.selectMusicTitle.getText().isEmpty() || this.selectMusicTitle.getText().equals("<== Select Music From Left Side First"))
-                    return;
-                if (this.isPause) {
-                    this.musicRunnable.setRepeat(this.loopCheckBox.isSelected());
-                    this.virtualMusicThreadService.execute(this.musicRunnable);
-                    this.playPauseMusicBtn.setText("Pause");
-                    this.loopCheckBox.setEnabled(true);
-                    this.setProgressEnabled(true);
-                    this.isPause = false;
-                    return;
-                }
-                this.playPauseMusicBtn.setText("Pause");
-                this.musicList.setEnabled(false);
-                this.refreshMusicListBtn.setEnabled(false);
-                this.stopMusicBtn.setEnabled(true);
-                this.musicRunnable.setMusicProperties(this.musicPath, this.selectMusicTitle.getText());
-                this.virtualMusicThreadService.execute(this.musicRunnable);
-                while (!this.musicRunnable.isPlaying());
-                this.virtualMusicThreadService.execute(new MusicThreadMonitorRunnable(this.musicRunnable, this));
-                this.loopCheckBox.setEnabled(true);
-                this.setProgressEnabled(true);
+    // ================= 播放会话 =================
+
+    /** 加载并播放当前选中曲目 */
+    private void startPlayback() {
+        String track = model.getSelectedTrack();
+        if (track == null) return;
+
+        long ticket;
+        PlaybackSession previous;
+        synchronized (engineLock) {
+            sessionCounter++;
+            ticket = sessionCounter;
+            previous = currentSession;
+            currentSession = null;
+        }
+
+        model.play();
+        repeatCheckBox.setSelected(false);
+        renderProgress();
+        refreshControls();
+
+        virtualMusicThreadService.execute(() -> {
+            if (previous != null) previous.engine().stopMusic();
+
+            AudioStreamRunnable engine = new AudioStreamRunnable();
+            engine.setMusicProperties(musicPath, track);
+            PlaybackSession session = new PlaybackSession(engine, ticket);
+
+            synchronized (engineLock) {
+                if (ticket != sessionCounter) return;   // 期间已被停止或切歌
+                currentSession = session;
+                // 在锁内提交播放：与停止互斥，杜绝"界面已经停了、声音却放出来"
+                virtualMusicThreadService.execute(engine);
             }
-            case "Pause" -> {
-                if (this.musicRunnable == null) return;
-                this.musicRunnable.pauseAudioStream();
-                this.loopCheckBox.setEnabled(false);
-                this.setProgressEnabled(false);
-                this.playPauseMusicBtn.setText("Play");
-                this.isPause = true;
+
+            if (!engine.awaitPlaying(ENGINE_START_TIMEOUT_MS) || !isCurrentSession(session)) {
+                // 启动超时，收尾回停止态，免得界面显示在播却一直没有声音
+                endSession(session);
+                return;
             }
-            case "Stop" -> {
-                this.playPauseMusicBtn.setEnabled(false);
-                this.stopMusicBtn.setEnabled(false);
-                this.setProgressEnabled(false);
-                this.resetProgress();
-                this.musicRunnable.stopMusic();
-                this.isPause = false;
-            }
-            case "Repeat" -> this.musicRunnable.setRepeat(this.loopCheckBox.isSelected());
-            case "Refresh Music List" -> {
-                this.defaultModule.removeAllElements();
-                String[] musicListNames = getMusicList();
-                if (musicListNames == null || musicListNames.length == 0) {
-                    JOptionPane.showMessageDialog(this, "There is no wav music files on songs/ directory", "Warning", JOptionPane.WARNING_MESSAGE);
-                } else {
-                    this.defaultModule.addAll(List.of(musicListNames));
-                }
-                this.selectMusicTitle.setText("<== Select Music From Left Side First");
-            }
+            virtualMusicThreadService.execute(new MusicThreadMonitorRunnable(session, this));
+        });
+    }
+
+    /** 暂停播放，保留播放位置 */
+    private void pausePlayback() {
+        PlaybackSession session = currentSession();
+        model.pause();
+        repeatCheckBox.setSelected(false);
+        refreshControls();
+        if (session == null) return;
+        AudioStreamRunnable engine = session.engine();
+        // 暂停会自动取消 Repeat，必须同时告诉引擎，否则界面显示未勾选、引擎还在单曲循环
+        virtualMusicThreadService.execute(() -> {
+            engine.setRepeat(false);
+            engine.pauseAudioStream();
+        });
+    }
+
+    /** 从暂停处继续播放 */
+    private void resumePlayback() {
+        PlaybackSession session = currentSession();
+        if (session == null) return;
+        model.play();
+        refreshControls();
+        virtualMusicThreadService.execute(session.engine());
+    }
+
+    /** 停止播放并释放音频流，进度归零 */
+    private void stopPlayback() {
+        PlaybackSession previous = detachSession();
+        model.stop();
+        repeatCheckBox.setSelected(false);
+        renderProgress();
+        refreshControls();
+        if (previous != null) virtualMusicThreadService.execute(previous.engine()::stopMusic);
+    }
+
+    /**
+     * 切歌。切歌不会自动发生，只由用户点击触发。
+     * 正在播放（含暂停）就接着播新曲目，停在停止态就只换选中与标题。
+     */
+    private void switchTrack(boolean forward) {
+        if (model.getTrackCount() == 0 || model.getSelectedTrack() == null) return;
+        boolean sessionAlive = model.getState() != AudioStreamRunnable.MusicStatus.Stop;
+        if (forward) {
+            model.next();
+        } else {
+            model.previous();
+        }
+        syncTitle();
+        syncListSelection();
+        if (sessionAlive) {
+            startPlayback();
+        } else {
+            renderProgress();
+            refreshControls();
         }
     }
 
-    public JList<String> getMusicListComp() {
-        return this.musicList;
-    }
-
-    public JButton getPlayPauseMusicBtn() {
-        return playPauseMusicBtn;
-    }
-
-    public JButton getStopMusicBtn() {
-        return stopMusicBtn;
-    }
-
-    public JButton getRefreshMusicListBtn() {
-        return refreshMusicListBtn;
-    }
-
-    public JCheckBox getLoopCheckBox() {
-        return loopCheckBox;
-    }
-
-    public void setPauseFlag(boolean flag) {
-        this.isPause = flag;
+    /** Repeat 只作用于当前曲目，不推进曲库 */
+    private void applyRepeat() {
+        PlaybackSession session = currentSession();
+        if (session == null) return;
+        boolean repeat = repeatCheckBox.isSelected();
+        AudioStreamRunnable engine = session.engine();
+        virtualMusicThreadService.execute(() -> engine.setRepeat(repeat));
     }
 
     /**
-     * Update progress bar with current playback position
-     * Called from MusicThreadMonitorRunnable
+     * 一次播放会话收尾：曲目自然播完，或引擎启动超时。
+     * 已经被停止或切歌取代的会话直接忽略，界面归取代者管。
      */
-    public void updateProgress() {
-        if (this.musicRunnable == null || isSeeking) return;
-        long current = this.musicRunnable.getCurrentPosition();
-        long total = this.musicRunnable.getTotalDuration();
-        if (total > 0) {
-            int progress = (int) ((current / (double) total) * 100);
-            this.progressSlider.setValue(progress);
-            this.currentTimeLabel.setText(formatTime(current));
-            this.totalTimeLabel.setText(formatTime(total));
+    public void endSession(PlaybackSession session) {
+        synchronized (engineLock) {
+            if (session != currentSession) return;
+            currentSession = null;
+            sessionCounter++;
+        }
+        virtualMusicThreadService.execute(session.engine()::stopMusic);
+        SwingUtilities.invokeLater(() -> {
+            model.onTrackEnded();
+            repeatCheckBox.setSelected(false);
+            renderProgress();
+            refreshControls();
+        });
+    }
+
+    /** 刷新曲库：重新扫描 songs/ 目录 */
+    private void refreshMusicList() {
+        String[] musicListNames = getMusicList();
+
+        syncingSelection = true;
+        try {
+            this.defaultModule.removeAllElements();
+            this.musicList.clearSelection();
+        } finally {
+            syncingSelection = false;
+        }
+
+        boolean hasMusic = musicListNames != null && musicListNames.length > 0;
+        if (hasMusic) {
+            this.defaultModule.addAll(List.of(musicListNames));
+        }
+        model.setLibrary(hasMusic ? List.of(musicListNames) : List.of());
+        syncTitle();
+        renderProgress();
+        refreshControls();
+
+        if (!hasMusic) {
+            JOptionPane.showMessageDialog(this, "There is no wav music files on songs/ directory",
+                    "Warning", JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    // ================= 状态呈现 =================
+
+    /**
+     * 把模型状态渲染到各个控件上。
+     * 图标、启用态该怎样，全部由这里决定，外部不需要知道按钮长什么样。
+     */
+    private void refreshControls() {
+        AudioStreamRunnable.MusicStatus state = model.getState();
+        boolean playing = state == AudioStreamRunnable.MusicStatus.Playing;
+        boolean active = playing || state == AudioStreamRunnable.MusicStatus.Pause;
+        boolean hasSelection = model.getSelectedTrack() != null;
+
+        this.playPauseMusicBtn.setIconShape(playing ? pauseIcon : playIcon);
+        this.playPauseMusicBtn.setToolTipText(playing ? "Pause (Space)" : "Play (Space)");
+        this.playPauseMusicBtn.setEnabled(hasSelection);
+        this.previousMusicBtn.setEnabled(hasSelection);
+        this.nextMusicBtn.setEnabled(hasSelection);
+        this.stopMusicBtn.setEnabled(active);
+
+        // 取消 Repeat 是播放会话的行为，不在这里做——渲染函数不该顺手改引擎状态
+        this.repeatCheckBox.setEnabled(playing);
+
+        this.refreshMusicListBtn.setEnabled(!active);
+        this.musicList.setEnabled(!active);
+        this.progressSlider.setEnabled(playing);
+    }
+
+    /** 把进度渲染到进度条与两侧时间标签 */
+    private void renderProgress() {
+        this.progressSlider.setValue(model.getProgressPercent());
+        this.currentTimeLabel.setText(formatTime(model.getPositionMs()));
+        this.totalTimeLabel.setText(formatTime(model.getDurationMs()));
+    }
+
+    /** 标题行跟随选中曲目 */
+    private void syncTitle() {
+        String track = model.getSelectedTrack();
+        this.selectMusicTitle.setText(track == null ? PLACEHOLDER : track);
+    }
+
+    /** 程序性同步列表选中项，不触发选中监听里的用户点击逻辑 */
+    private void syncListSelection() {
+        int index = model.getSelectedIndex();
+        if (index < 0) return;
+        syncingSelection = true;
+        try {
+            this.musicList.setSelectedIndex(index);
+            this.musicList.ensureIndexIsVisible(index);
+        } finally {
+            syncingSelection = false;
         }
     }
 
     /**
-     * Enable/disable progress bar components
+     * 把播放位置喂给进度显示。由监视线程周期调用。
+     * @param session 调用方所属的播放会话
      */
-    public void setProgressEnabled(boolean enabled) {
-        this.progressSlider.setEnabled(enabled);
+    public void updateProgress(PlaybackSession session) {
+        AudioStreamRunnable engine = session.engine();
+        long duration = engine.getTotalDuration();
+        long position = engine.getCurrentPosition();
+        SwingUtilities.invokeLater(() -> {
+            if (!isCurrentSession(session)) return;
+            model.setDurationMs(duration);
+            // 拖动期间不要用后台位置把把手和时间标签拉回去
+            if (model.isSeeking()) return;
+            model.tick(position);
+            renderProgress();
+        });
     }
 
     /**
-     * Reset progress bar to initial state
+     * 判断给定会话是否仍是当前会话。
+     * 监视线程用它识别自己是否已经被停止或切歌取代。
      */
-    public void resetProgress() {
-        this.progressSlider.setValue(0);
-        this.currentTimeLabel.setText("0:00");
-        this.totalTimeLabel.setText("0:00");
+    public boolean isCurrentSession(PlaybackSession session) {
+        synchronized (engineLock) {
+            return session != null && session == currentSession;
+        }
     }
 
-    /**
-     * Format milliseconds to MM:SS
-     */
+    /** 摘掉当前会话：代号自增，让在途的启动与旧监视线程一并失效 */
+    private PlaybackSession detachSession() {
+        synchronized (engineLock) {
+            sessionCounter++;
+            PlaybackSession previous = currentSession;
+            currentSession = null;
+            return previous;
+        }
+    }
+
+    private PlaybackSession currentSession() {
+        synchronized (engineLock) {
+            return currentSession;
+        }
+    }
+
+    /** Format milliseconds to MM:SS */
     private String formatTime(long ms) {
         long seconds = ms / 1000;
         long minutes = seconds / 60;
@@ -363,41 +639,73 @@ public class MusicControlPanel extends JPanel implements ActionListener {
         return String.format("%d:%02d", minutes, seconds);
     }
 
+    @Override
+    protected void paintComponent(Graphics g) {
+        Graphics2D g2 = (Graphics2D) g.create();
+        Gfx.antialias(g2);
+
+        // 浅灰到淡紫的渐变底，半透明控件靠它才有层次；不做真实模糊
+        g2.setPaint(new GradientPaint(0, 0, theme.gradientTop, 0, getHeight(), theme.gradientBottom));
+        g2.fillRect(0, 0, getWidth(), getHeight());
+
+        // 曲库与控制区之间的分隔线
+        g2.setColor(theme.border);
+        g2.drawLine(LIST_WIDTH, 0, LIST_WIDTH, getHeight());
+
+        g2.dispose();
+    }
+
     /**
-     * Custom SeekBar UI for modern music player appearance
-     * Features: rounded track (4px), gradient fill, circular thumb with glow effect on hover
+     * 一次播放会话：一个音频引擎加上它的代号。
+     * 代号不单独流传，判活与失效都通过这个类型进行。
+     *
+     * @author li1345825138
+     * @date 10/10/2026
      */
-    private static class SeekBarUI extends BasicSliderUI {
-        // Colors
-        private static final Color TRACK_BG = new Color(0xE0E0E0);           // Light gray for unplayed portion
-        private static final Color GRADIENT_START = new Color(0x6C63FF);      // Blue-purple start
-        private static final Color GRADIENT_END = new Color(0xA855F7);        // Purple end
-        private static final Color THUMB_COLOR = new Color(0x6C63FF);         // Thumb base color
-        private static final Color THUMB_BORDER = Color.WHITE;                // White border
-        private static final Color THUMB_HOVER_GLOW = new Color(0x6C, 0x63, 0xFF, 80); // Glow on hover
-        private static final Color THUMB_PRESSED = new Color(0x5A52D6);       // Darker when pressed
-        private static final Color DISABLED_TRACK = new Color(0xF0F0F0);      // Disabled track
-        private static final Color DISABLED_THUMB = new Color(0xCCCCCC);      // Disabled thumb
+    public static final class PlaybackSession {
 
-        // Dimensions
-        private static final int TRACK_HEIGHT = 4;        // Track height in pixels
-        private static final int THUMB_RADIUS = 4;        // Thumb radius (normal)
-        private static final float HOVER_SCALE = 1.5f;    // Hover scale factor (1.5x)
-        private static final int THUMB_BORDER_WIDTH = 3;  // White border width
+        private final AudioStreamRunnable engine;
 
-        private boolean isHovered = false;
-        private boolean isPressed = false;
+        private final long id;
 
-        public SeekBarUI(JSlider slider) {
-            super(slider);
-            slider.setOpaque(false);
-            slider.setFocusable(false);
+        private PlaybackSession(AudioStreamRunnable engine, long id) {
+            this.engine = engine;
+            this.id = id;
         }
 
-        @Override
-        public Dimension getPreferredSize(javax.swing.JComponent c) {
-            int hoverRadius = (int) (THUMB_RADIUS * HOVER_SCALE);
-            return new Dimension(200, hoverRadius * 2 + 8);
+        /** 引擎是否还在播或暂停中（播完、停止后为 false） */
+        public boolean isActive() {
+            return engine.isPlaying() || engine.isPause();
+        }
+
+        private AudioStreamRunnable engine() {
+            return engine;
+        }
+
+        /** 仅供诊断与测试断言使用 */
+        public long id() {
+            return id;
+        }
+    }
+
+    /**
+     * 主题化的进度条绘制。
+     * track、fill、thumb 三个部分全部取自 Theme token；thumb 与原型一致，只在悬停或拖动时显形。
+     *
+     * @author li1345825138
+     * @date 10/10/2026
+     */
+    private static class SeekBarUI extends BasicSliderUI {
+
+        private final Theme theme;
+
+        private boolean trackHovered;
+
+        SeekBarUI(JSlider slider, Theme theme) {
+            super(slider);
+            this.theme = theme;
+            slider.setOpaque(false);
+            slider.setFocusable(false);
         }
 
         @Override
@@ -406,106 +714,82 @@ public class MusicControlPanel extends JPanel implements ActionListener {
             slider.addMouseListener(new MouseAdapter() {
                 @Override
                 public void mouseEntered(MouseEvent e) {
-                    isHovered = true;
+                    trackHovered = true;
                     slider.repaint();
                 }
+
                 @Override
                 public void mouseExited(MouseEvent e) {
-                    isHovered = false;
-                    isPressed = false;
+                    trackHovered = false;
                     slider.repaint();
                 }
+
                 @Override
                 public void mousePressed(MouseEvent e) {
-                    isPressed = true;
                     slider.repaint();
                 }
+
                 @Override
                 public void mouseReleased(MouseEvent e) {
-                    isPressed = false;
                     slider.repaint();
-                }
-            });
-            slider.addMouseMotionListener(new MouseAdapter() {
-                @Override
-                public void mouseMoved(MouseEvent e) {
-                    // Check if mouse is over thumb area
-                    int thumbX = thumbRect.x + thumbRect.width / 2;
-                    int thumbY = thumbRect.y + thumbRect.height / 2;
-                    int hoverRadius = (int) (THUMB_RADIUS * HOVER_SCALE);
-                    double dist = Math.hypot(e.getX() - thumbX, e.getY() - thumbY);
-                    boolean wasHovered = isHovered;
-                    isHovered = dist <= hoverRadius + 4;
-                    if (wasHovered != isHovered) {
-                        slider.repaint();
-                    }
                 }
             });
         }
 
         @Override
-        protected void calculateThumbLocation() {
-            super.calculateThumbLocation();
-            // Center thumb vertically on track
-            if (slider.getOrientation() == SwingConstants.HORIZONTAL) {
-                thumbRect.y = trackRect.y + (trackRect.height - thumbRect.height) / 2;
-            }
+        public Dimension getPreferredSize(javax.swing.JComponent c) {
+            return new Dimension(200, theme.thumbHoverDiameter + 8);
         }
 
         @Override
         protected void calculateTrackRect() {
             super.calculateTrackRect();
-            // Inset track so thumb (including glow) never clips at edges
-            int hoverRadius = (int) (THUMB_RADIUS * HOVER_SCALE);
-            int glowPadding = 2; // matches paintThumb glow extension
-            int inset = hoverRadius + glowPadding; // thumb radius + glow
+            // 给 hover 时放大的把手留出空间，免得两端被裁掉
+            int inset = theme.thumbHoverDiameter / 2 + 2;
             trackRect.x += inset;
             trackRect.width -= inset * 2;
         }
 
         @Override
+        protected void calculateThumbLocation() {
+            super.calculateThumbLocation();
+            thumbRect.y = trackRect.y + (trackRect.height - thumbRect.height) / 2;
+        }
+
+        @Override
         protected Dimension getThumbSize() {
-            int hoverRadius = (int) (THUMB_RADIUS * HOVER_SCALE);
-            int radius = isHovered || isPressed ? hoverRadius : THUMB_RADIUS;
-            return new Dimension(radius * 2, radius * 2);
+            int diameter = visibleThumbDiameter();
+            return new Dimension(diameter, diameter);
+        }
+
+        private int visibleThumbDiameter() {
+            return slider.isEnabled() && (trackHovered || slider.getValueIsAdjusting())
+                    ? theme.thumbHoverDiameter
+                    : theme.thumbDiameter;
         }
 
         @Override
         public void paintTrack(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Gfx.antialias(g2);
 
-            int trackWidth = trackRect.width;
-            int trackHeight = TRACK_HEIGHT;
-            int trackX = trackRect.x;
-            int trackY = trackRect.y + (trackRect.height - trackHeight) / 2;
+            int trackY = trackRect.y + (trackRect.height - theme.trackHeight) / 2;
+            Shape whole = new RoundRectangle2D.Float(trackRect.x, trackY, trackRect.width, theme.trackHeight,
+                    theme.trackHeight, theme.trackHeight);
 
-            // Background track (unplayed portion)
-            RoundRectangle2D trackBg = new RoundRectangle2D.Float(
-                trackX, trackY, trackWidth, trackHeight,
-                trackHeight, trackHeight
-            );
+            boolean enabled = slider.isEnabled();
+            g2.setColor(enabled ? theme.trackBg : theme.disabledTrackBg);
+            g2.fill(whole);
 
-            if (slider.isEnabled()) {
-                g2.setColor(TRACK_BG);
-            } else {
-                g2.setColor(DISABLED_TRACK);
-            }
-            g2.fill(trackBg);
-
-            // Filled track (played portion) with gradient
-            int fillWidth = thumbRect.x + thumbRect.width / 2 - trackX;
-            if (fillWidth > 0 && fillWidth < trackWidth) {
-                RoundRectangle2D fillTrack = new RoundRectangle2D.Float(
-                    trackX, trackY, fillWidth, trackHeight,
-                    trackHeight, trackHeight
-                );
-                java.awt.Paint gradient = new java.awt.GradientPaint(
-                    trackX, trackY, GRADIENT_START,
-                    trackX + trackWidth, trackY, GRADIENT_END
-                );
-                g2.setPaint(gradient);
-                g2.fill(fillTrack);
+            int thumbCenter = thumbRect.x + thumbRect.width / 2;
+            int fillWidth = Math.max(0, Math.min(trackRect.width, thumbCenter - trackRect.x));
+            if (enabled && fillWidth > 0) {
+                Shape fill = new RoundRectangle2D.Float(trackRect.x, trackY, fillWidth, theme.trackHeight,
+                        theme.trackHeight, theme.trackHeight);
+                // 渐变铺满已播放那一段，和原型的 .progress-fill 一致；铺满整条轨道会让颜色永远停在紫色端
+                g2.setPaint(new GradientPaint(trackRect.x, trackY, theme.accent,
+                        trackRect.x + fillWidth, trackY, theme.accentEnd));
+                g2.fill(fill);
             }
 
             g2.dispose();
@@ -513,42 +797,26 @@ public class MusicControlPanel extends JPanel implements ActionListener {
 
         @Override
         public void paintThumb(Graphics g) {
+            if (!slider.isEnabled()) return;
+            if (!trackHovered && !slider.getValueIsAdjusting()) return;
+
             Graphics2D g2 = (Graphics2D) g.create();
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            Gfx.antialias(g2);
 
-            int hoverRadius = (int) (THUMB_RADIUS * HOVER_SCALE);
-            int radius = isHovered || isPressed ? hoverRadius : THUMB_RADIUS;
-            int x = thumbRect.x + (thumbRect.width - radius * 2) / 2;
-            int y = thumbRect.y + (thumbRect.height - radius * 2) / 2;
+            int diameter = theme.thumbHoverDiameter;
+            int x = thumbRect.x + (thumbRect.width - diameter) / 2;
+            int y = thumbRect.y + (thumbRect.height - diameter) / 2;
+            Shape thumb = new RoundRectangle2D.Float(x, y, diameter, diameter, diameter, diameter);
 
-            // Draw glow effect on hover (behind thumb)
-            if (isHovered && !isPressed && slider.isEnabled()) {
-                g2.setColor(THUMB_HOVER_GLOW);
-                g2.fillOval(x - 2, y - 2, hoverRadius * 2 + 4, hoverRadius * 2 + 4);
-            }
+            Gfx.softShadow(g2, thumb, theme.thumbGlow);
 
-            // Draw thumb circle
-            if (slider.isEnabled()) {
-                g2.setColor(isPressed ? THUMB_PRESSED : THUMB_COLOR);
-            } else {
-                g2.setColor(DISABLED_THUMB);
-            }
-            g2.fillOval(x, y, radius * 2, radius * 2);
-
-            // Draw white border
-            if (slider.isEnabled()) {
-                g2.setColor(THUMB_BORDER);
-                g2.setStroke(new java.awt.BasicStroke(THUMB_BORDER_WIDTH));
-                g2.drawOval(x + THUMB_BORDER_WIDTH / 2, y + THUMB_BORDER_WIDTH / 2,
-                    radius * 2 - THUMB_BORDER_WIDTH, radius * 2 - THUMB_BORDER_WIDTH);
-            }
+            g2.setColor(theme.accent);
+            g2.fill(thumb);
+            g2.setColor(theme.primaryText);
+            g2.setStroke(new BasicStroke(theme.thumbBorderWidth));
+            g2.draw(thumb);
 
             g2.dispose();
-        }
-
-        @Override
-        public void paintFocus(Graphics g) {
-            // No focus ring - we use hover glow instead
         }
     }
 }

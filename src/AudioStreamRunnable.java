@@ -21,6 +21,9 @@ public class AudioStreamRunnable implements Runnable {
     // music current status
     private volatile MusicStatus status;
 
+    // 状态变化的信号，供等待开始的调用方阻塞等待，取代自旋忙等
+    private final Object statusLock = new Object();
+
     // music file full path
     private String musicFullPath;
 
@@ -100,12 +103,13 @@ public class AudioStreamRunnable implements Runnable {
 
     /**
      * Pause Music play
+     * 先置状态再停 clip：否则监视线程会瞬间看到"既没在播也没暂停"，误判成曲目播完
      */
     public synchronized void pauseAudioStream() {
         if (this.clip == null) return;
+        this.status = MusicStatus.Pause;
         this.clip.stop();
         while (this.clip.isRunning());  // wait for complete stop
-        this.status = MusicStatus.Pause;
     }
 
     /**
@@ -144,6 +148,28 @@ public class AudioStreamRunnable implements Runnable {
      */
     public boolean isPause(){
         return this.status == MusicStatus.Pause;
+    }
+
+    /**
+     * 阻塞等待音频开始播放，取代原来的自旋忙等
+     * @param timeoutMs 最长等待毫秒数
+     * @return 是否已经进入播放状态
+     */
+    public boolean awaitPlaying(long timeoutMs) {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        synchronized (statusLock) {
+            while (this.status != MusicStatus.Playing) {
+                long remaining = deadline - System.currentTimeMillis();
+                if (remaining <= 0) return false;
+                try {
+                    statusLock.wait(remaining);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**
@@ -196,7 +222,10 @@ public class AudioStreamRunnable implements Runnable {
 
         // Just for secure check
         if (this.audioInputStream == null || this.clip == null) return;
-        this.clip.start();
-        this.status = MusicStatus.Playing;
+        synchronized (statusLock) {
+            this.clip.start();
+            this.status = MusicStatus.Playing;
+            statusLock.notifyAll();
+        }
     }
 }

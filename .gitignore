@@ -1,4 +1,6 @@
 /out/
+/test-out/
+/tools-out/
 /songs/
 /AudioPlayer-signed.jar
 /AudioPlayer.jar
