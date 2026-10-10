@@ -43,6 +43,8 @@ public class PreviewRenderer {
                 }
             });
             System.out.println("预览 PNG 已写入 " + outputDir.toAbsolutePath());
+            // 字体族直接决定观感，把实际解析到的族名打出来，免得看到回退字体还以为渲染对了
+            System.out.println("界面字体族 = " + Fonts.resolveKaiFamily());
         } catch (Exception e) {
             e.printStackTrace();
             exitCode = 1;

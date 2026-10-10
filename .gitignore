@@ -2,5 +2,7 @@
 /test-out/
 /tools-out/
 /songs/
+/prototype/render/
+/audioplayer-diag.log
 /AudioPlayer-signed.jar
 /AudioPlayer.jar
