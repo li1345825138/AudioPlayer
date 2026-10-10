@@ -1,0 +1,873 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>AudioPlayer Button Style Prototype - Exact Layout</title>
+<style>
+:root {
+  --bg: #fafafc;
+  --bg-panel: #ffffff;
+  --text-primary: #1a1a2e;
+  --text-secondary: #666677;
+  --text-muted: #888899;
+  --border: #e0e0e0;
+  --accent: #6c63ff;
+  --accent-end: #a855f7;
+  --spotify-green: #1db954;
+  --spotify-green-hover: #1ed760;
+  --shadow-sm: 0 1px 2px rgba(0,0,0,0.05);
+  --shadow-md: 0 4px 12px rgba(0,0,0,0.08);
+  --shadow-lg: 0 8px 24px rgba(0,0,0,0.12);
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-full: 9999px;
+  --transition: 150ms ease;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  background: var(--bg);
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ===== Layout: Exact replica of MusicControlPanel ===== */
+.player-wrapper {
+  display: flex;
+  width: 100%;
+  max-width: 760px;
+  margin: 24px auto;
+  background: var(--bg-panel);
+  border-radius: 12px;
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  font-size: 13px;
+}
+
+/* Left: Music List (191px fixed) */
+.music-list-panel {
+  width: 191px;
+  flex-shrink: 0;
+  background: #f8f9fc;
+  border-right: 1px solid var(--border);
+  padding: 10px;
+  overflow-y: auto;
+  max-height: 420px;
+}
+.music-list-panel h4 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+  padding: 0 4px;
+}
+.music-list {
+  list-style: none;
+}
+.music-list li {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  color: var(--text-primary);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background var(--transition);
+}
+.music-list li:hover { background: #eef0f5; }
+.music-list li.selected { background: var(--accent); color: white; }
+
+/* Right: Control Panel */
+.control-panel {
+  flex: 1;
+  padding: 20px 30px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* Title row */
+.track-title {
+  height: 21px;
+  line-height: 21px;
+  text-align: center;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-bottom: 16px;
+}
+
+/* Main controls row: Play | Stop | Repeat */
+.main-controls {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+
+/* Refresh button (below play row) */
+.refresh-row {
+  display: flex;
+  justify-content: flex-start;
+  margin-bottom: 20px;
+}
+
+/* Progress row */
+.progress-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 8px;
+}
+.time-label {
+  width: 44px;
+  font-size: 11px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  font-family: "SF Mono", "Fira Code", monospace;
+}
+.time-label.start { text-align: right; }
+.time-label.end { text-align: left; }
+.progress-track {
+  flex: 1;
+  height: 4px;
+  background: var(--border);
+  border-radius: 2px;
+  position: relative;
+  cursor: pointer;
+}
+.progress-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-end));
+  width: 0%;
+  position: relative;
+}
+.progress-thumb {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 3px solid white;
+  box-shadow: var(--shadow-sm);
+  opacity: 0;
+  transition: opacity var(--transition), transform var(--transition);
+}
+.progress-track:hover .progress-thumb { opacity: 1; }
+.progress-track.dragging .progress-thumb { opacity: 1; transform: translate(-50%, -50%) scale(1.5); }
+
+/* ===== Button Base ===== */
+.btn {
+  border: none;
+  background: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: inherit;
+  font-size: inherit;
+  transition: transform var(--transition), box-shadow var(--transition), background var(--transition), color var(--transition);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.btn:active { transform: scale(0.94); }
+.btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; pointer-events: none; }
+
+/* Icon buttons */
+.btn-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-full);
+}
+.btn-icon.large {
+  width: 44px;
+  height: 44px;
+}
+.btn-icon svg { width: 20px; height: 20px; }
+.btn-icon.large svg { width: 24px; height: 24px; }
+
+/* Text buttons */
+.btn-text {
+  padding: 6px 14px;
+  border-radius: var(--radius-md);
+  font-weight: 500;
+  font-size: 12px;
+}
+.btn-text.small { padding: 4px 10px; font-size: 11px; }
+
+/* Checkbox */
+.chk-wrap { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.chk-wrap input { display: none; }
+.chk-box {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border);
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--transition);
+}
+.chk-wrap input:checked + .chk-box {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.chk-box svg { width: 10px; height: 10px; stroke: white; display: none; }
+.chk-wrap input:checked + .chk-box svg { display: block; }
+.chk-wrap:hover .chk-box { border-color: var(--accent); }
+.chk-wrap.disabled { opacity: 0.4; cursor: not-allowed; }
+.chk-label { font-size: 11px; color: var(--text-secondary); }
+
+/* ===== Style Variants ===== */
+/* Base variables for each style */
+[data-style="glassmorphism"] {
+  --btn-bg: rgba(255,255,255,0.7);
+  --btn-border: rgba(255,255,255,0.5);
+  --btn-shadow: 0 2px 8px rgba(0,0,0,0.06);
+  --btn-hover-bg: rgba(255,255,255,0.9);
+  --btn-hover-shadow: 0 4px 16px rgba(108,99,255,0.15);
+  --btn-active-bg: rgba(0,0,0,0.05);
+  --btn-text: var(--text-primary);
+  --btn-icon: var(--text-primary);
+  --btn-primary-bg: linear-gradient(135deg, var(--accent), var(--accent-end));
+  --btn-primary-text: white;
+  --btn-primary-icon: white;
+  --btn-primary-hover: linear-gradient(135deg, #7c73ff, #b865f7);
+  --chk-bg: var(--btn-bg);
+}
+
+[data-style="neumorphism"] {
+  --btn-bg: #e0e5ec;
+  --btn-shadow-raised: 4px 4px 8px #a3b1c6, -4px -4px 8px #ffffff;
+  --btn-shadow-pressed: inset 4px 4px 8px #a3b1c6, inset -4px -4px 8px #ffffff;
+  --btn-text: #444455;
+  --btn-icon: #6c63ff;
+  --btn-primary-bg: #e0e5ec;
+  --btn-primary-text: #6c63ff;
+  --btn-primary-icon: #6c63ff;
+  --btn-primary-shadow: 4px 4px 8px #a3b1c6, -4px -4px 8px #ffffff;
+  --chk-bg: #e0e5ec;
+}
+
+[data-style="material-flat"] {
+  --btn-bg: #f5f5f5;
+  --btn-shadow: 0 1px 3px rgba(0,0,0,0.12), 0 1px 2px rgba(0,0,0,0.08);
+  --btn-hover-bg: #eeeeee;
+  --btn-hover-shadow: 0 3px 6px rgba(0,0,0,0.15), 0 2px 4px rgba(0,0,0,0.1);
+  --btn-active-bg: #e0e0e0;
+  --btn-text: #333;
+  --btn-icon: #333;
+  --btn-primary-bg: var(--accent);
+  --btn-primary-text: white;
+  --btn-primary-icon: white;
+  --btn-primary-hover: #7c73ff;
+  --btn-primary-shadow: 0 2px 6px rgba(108,99,255,0.3), 0 2px 4px rgba(108,99,255,0.2);
+  --chk-bg: #f5f5f5;
+}
+
+[data-style="gradient-rounded"] {
+  --btn-bg: #f0f0f0;
+  --btn-hover-bg: #e8e8e8;
+  --btn-active-bg: #e0e0e0;
+  --btn-text: #333;
+  --btn-icon: #333;
+  --btn-primary-bg: linear-gradient(135deg, var(--accent), var(--accent-end));
+  --btn-primary-text: white;
+  --btn-primary-icon: white;
+  --btn-primary-hover: linear-gradient(135deg, #7c73ff, #b865f7);
+  --chk-bg: #f0f0f0;
+}
+
+[data-style="spotify-circular"] {
+  --btn-bg: #1e1e1e;
+  --btn-hover-bg: #333;
+  --btn-active-bg: #000;
+  --btn-text: white;
+  --btn-icon: white;
+  --btn-primary-bg: var(--spotify-green);
+  --btn-primary-hover: var(--spotify-green-hover);
+  --btn-primary-active: #1aa34a;
+  --btn-primary-text: white;
+  --btn-primary-icon: white;
+  --chk-bg: #1e1e1e;
+  --progress-bg: #333;
+  --progress-fill: var(--spotify-green);
+}
+
+[data-style="minimal-icon"] {
+  --btn-bg: transparent;
+  --btn-hover-bg: rgba(0,0,0,0.05);
+  --btn-active-bg: rgba(0,0,0,0.1);
+  --btn-text: var(--text-primary);
+  --btn-icon: var(--text-primary);
+  --btn-primary-bg: transparent;
+  --btn-primary-hover: rgba(108,99,255,0.12);
+  --btn-primary-active: rgba(108,99,255,0.2);
+  --btn-primary-text: var(--accent);
+  --btn-primary-icon: var(--accent);
+  --chk-bg: transparent;
+}
+
+[data-style="retro-pixel"] {
+  --btn-bg: #333;
+  --btn-border-light: #555;
+  --btn-border-dark: #111;
+  --btn-text: white;
+  --btn-icon: white;
+  --btn-primary-bg: var(--accent);
+  --btn-primary-border-light: #9d9bff;
+  --btn-primary-border-dark: #4a44cc;
+  --btn-primary-text: white;
+  --btn-primary-icon: white;
+  --chk-bg: #333;
+}
+
+[data-style="outline-ghost"] {
+  --btn-bg: transparent;
+  --btn-border: #888;
+  --btn-hover-bg: rgba(0,0,0,0.04);
+  --btn-hover-border: #333;
+  --btn-active-bg: rgba(0,0,0,0.08);
+  --btn-text: #333;
+  --btn-icon: #333;
+  --btn-primary-bg: transparent;
+  --btn-primary-border: var(--accent);
+  --btn-primary-hover-bg: rgba(108,99,255,0.1);
+  --btn-primary-hover-border: var(--accent);
+  --btn-primary-active-bg: rgba(108,99,255,0.2);
+  --btn-primary-text: var(--accent);
+  --btn-primary-icon: var(--accent);
+  --chk-bg: transparent;
+}
+
+/* ===== Style Application ===== */
+.btn-icon {
+  background: var(--btn-bg);
+  color: var(--btn-icon);
+  box-shadow: var(--btn-shadow, none);
+  border: 1px solid var(--btn-border, transparent);
+}
+.btn-icon:hover:not(:disabled) {
+  background: var(--btn-hover-bg);
+  box-shadow: var(--btn-hover-shadow, var(--shadow-md));
+  border-color: var(--btn-hover-border, transparent);
+}
+.btn-icon:active:not(:disabled) { background: var(--btn-active-bg); }
+
+.btn-icon.primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-icon);
+  box-shadow: var(--btn-primary-shadow, var(--btn-shadow));
+  border-color: transparent;
+}
+.btn-icon.primary:hover:not(:disabled) { background: var(--btn-primary-hover); }
+.btn-icon.primary:active:not(:disabled) { background: var(--btn-primary-active, var(--btn-primary-hover)); }
+
+/* Neumorphism special */
+[data-style="neumorphism"] .btn-icon:not(.primary) {
+  background: var(--btn-bg);
+  box-shadow: var(--btn-shadow-raised);
+  border: none;
+}
+[data-style="neumorphism"] .btn-icon:not(.primary):active { box-shadow: var(--btn-shadow-pressed); }
+[data-style="neumorphism"] .btn-icon.primary {
+  background: var(--btn-primary-bg);
+  box-shadow: var(--btn-primary-shadow);
+}
+[data-style="neumorphism"] .btn-icon.primary:active { box-shadow: var(--btn-shadow-pressed); }
+
+/* Retro pixel special */
+[data-style="retro-pixel"] .btn-icon:not(.primary) {
+  background: var(--btn-bg);
+  border: 2px solid transparent;
+  box-shadow:
+    1px 0 0 var(--btn-border-light),
+    0 1px 0 var(--btn-border-light),
+    -1px 0 0 var(--btn-border-dark),
+    0 -1px 0 var(--btn-border-dark);
+}
+[data-style="retro-pixel"] .btn-icon.primary {
+  background: var(--btn-primary-bg);
+  box-shadow:
+    1px 0 0 var(--btn-primary-border-light),
+    0 1px 0 var(--btn-primary-border-light),
+    -1px 0 0 var(--btn-primary-border-dark),
+    0 -1px 0 var(--btn-primary-border-dark);
+}
+[data-style="retro-pixel"] .btn-icon:active {
+  transform: translate(1px, 1px);
+  box-shadow:
+    -1px 0 0 var(--btn-border-light),
+    0 -1px 0 var(--btn-border-light),
+    1px 0 0 var(--btn-border-dark),
+    0 1px 0 var(--btn-border-dark);
+}
+
+/* Outline ghost special */
+[data-style="outline-ghost"] .btn-icon:not(.primary) {
+  background: var(--btn-bg);
+  border: 2px solid var(--btn-border);
+}
+[data-style="outline-ghost"] .btn-icon:not(.primary):hover {
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border);
+}
+[data-style="outline-ghost"] .btn-icon.primary {
+  background: var(--btn-primary-bg);
+  border: 2px solid var(--btn-primary-border);
+  color: var(--btn-primary-icon);
+}
+[data-style="outline-ghost"] .btn-icon.primary:hover {
+  background: var(--btn-primary-hover-bg);
+  border-color: var(--btn-primary-hover-border);
+}
+
+/* Text buttons */
+.btn-text {
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  border: 1px solid var(--btn-border, transparent);
+  box-shadow: var(--btn-shadow, none);
+}
+.btn-text:hover:not(:disabled) {
+  background: var(--btn-hover-bg);
+  border-color: var(--btn-hover-border, transparent);
+  box-shadow: var(--btn-hover-shadow, var(--shadow-sm));
+}
+.btn-text:active:not(:disabled) { background: var(--btn-active-bg); }
+
+/* Primary text button (refresh) */
+.btn-text.primary {
+  background: var(--btn-primary-bg);
+  color: var(--btn-primary-text);
+  border-color: transparent;
+  box-shadow: var(--btn-primary-shadow, var(--btn-shadow));
+}
+.btn-text.primary:hover:not(:disabled) { background: var(--btn-primary-hover); }
+
+/* Checkbox per style */
+.chk-box {
+  background: var(--chk-bg);
+  border-color: var(--btn-border, var(--border));
+  box-shadow: var(--btn-shadow, none);
+}
+[data-style="neumorphism"] .chk-box {
+  background: var(--chk-bg);
+  box-shadow: var(--btn-shadow-raised);
+  border: none;
+}
+[data-style="retro-pixel"] .chk-box {
+  background: var(--chk-bg);
+  border: 2px solid transparent;
+  box-shadow:
+    1px 0 0 var(--btn-border-light),
+    0 1px 0 var(--btn-border-light),
+    -1px 0 0 var(--btn-border-dark),
+    0 -1px 0 var(--btn-border-dark);
+}
+[data-style="outline-ghost"] .chk-box {
+  background: var(--chk-bg);
+  border: 2px solid var(--btn-border);
+}
+.chk-wrap:hover:not(.disabled) .chk-box { border-color: var(--accent); }
+[data-style="outline-ghost"] .chk-wrap:hover:not(.disabled) .chk-box { border-color: var(--btn-hover-border); }
+[data-style="neumorphism"] .chk-wrap:hover:not(.disabled) .chk-box { box-shadow: var(--btn-primary-shadow); }
+[data-style="retro-pixel"] .chk-wrap:hover:not(.disabled) .chk-box {
+  box-shadow:
+    1px 0 0 var(--btn-primary-border-light),
+    0 1px 0 var(--btn-primary-border-light),
+    -1px 0 0 var(--btn-primary-border-dark),
+    0 -1px 0 var(--btn-primary-border-dark);
+}
+
+/* Progress bar per style */
+[data-style="spotify-circular"] .progress-track { background: var(--progress-bg); }
+[data-style="spotify-circular"] .progress-fill { background: var(--progress-fill); }
+[data-style="retro-pixel"] .progress-track {
+  background: #222;
+  box-shadow: inset 1px 1px 0 #444, inset -1px -1px 0 #111;
+}
+[data-style="retro-pixel"] .progress-fill { background: var(--accent); }
+[data-style="neumorphism"] .progress-track {
+  background: var(--btn-bg);
+  box-shadow: inset 2px 2px 4px #a3b1c6, inset -2px -2px 4px #ffffff;
+}
+[data-style="glassmorphism"] .progress-track { background: rgba(224,224,224,0.5); }
+[data-style="minimal-icon"] .progress-track { background: var(--border); }
+[data-style="material-flat"] .progress-track { background: var(--border); }
+[data-style="gradient-rounded"] .progress-track { background: var(--border); }
+[data-style="outline-ghost"] .progress-track { background: var(--border); }
+
+/* Progress thumb per style */
+[data-style="spotify-circular"] .progress-thumb { background: var(--spotify-green); }
+[data-style="retro-pixel"] .progress-thumb {
+  width: 10px; height: 10px;
+  border: 2px solid transparent;
+  box-shadow:
+    1px 0 0 #9d9bff, 0 1px 0 #9d9bff,
+    -1px 0 0 #4a44cc, 0 -1px 0 #4a44cc;
+  background: var(--accent);
+}
+[data-style="glassmorphism"] .progress-thumb { background: var(--accent); box-shadow: 0 0 0 3px white, 0 0 8px rgba(108,99,255,0.3); }
+[data-style="material-flat"] .progress-thumb { background: var(--accent); box-shadow: 0 0 0 3px white, var(--shadow-sm); }
+[data-style="minimal-icon"] .progress-thumb { background: var(--accent); box-shadow: 0 0 0 3px white; }
+[data-style="gradient-rounded"] .progress-thumb { background: var(--accent); box-shadow: 0 0 0 3px white; }
+[data-style="outline-ghost"] .progress-thumb { background: var(--accent); box-shadow: 0 0 0 3px white; }
+
+/* ===== Style Switcher Bar ===== */
+.style-switcher {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: rgba(255,255,255,0.95);
+  backdrop-filter: blur(10px);
+  border-top: 1px solid var(--border);
+  padding: 12px 20px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  justify-content: center;
+  z-index: 100;
+  box-shadow: 0 -4px 20px rgba(0,0,0,0.05);
+}
+.style-switcher label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+}
+.style-btn {
+  padding: 6px 12px;
+  border-radius: var(--radius-full);
+  font-size: 11px;
+  font-weight: 500;
+  border: none;
+  cursor: pointer;
+  transition: all var(--transition);
+  background: var(--btn-bg);
+  color: var(--btn-text);
+  border: 1px solid var(--btn-border, transparent);
+  box-shadow: var(--btn-shadow, none);
+}
+.style-btn:hover { background: var(--btn-hover-bg); }
+.style-btn.active {
+  background: linear-gradient(135deg, var(--accent), var(--accent-end));
+  color: white;
+  border-color: transparent;
+  box-shadow: 0 2px 8px rgba(108,99,255,0.3);
+}
+[data-style="spotify-circular"] .style-btn.active { background: var(--spotify-green); }
+[data-style="retro-pixel"] .style-btn.active { background: var(--accent); box-shadow: 2px 2px 0 #4a44cc; }
+[data-style="outline-ghost"] .style-btn.active { background: var(--accent); border-color: var(--accent); color: white; }
+[data-style="neumorphism"] .style-btn.active { background: var(--accent); color: white; box-shadow: var(--btn-primary-shadow); }
+
+/* Keyboard hint */
+.kbd-hint {
+  position: fixed;
+  bottom: 60px;
+  right: 20px;
+  background: rgba(26,26,46,0.85);
+  color: white;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-family: monospace;
+  z-index: 99;
+  pointer-events: none;
+}
+.kbd-hint kbd {
+  background: rgba(255,255,255,0.2);
+  padding: 1px 6px;
+  border-radius: 3px;
+  margin: 0 2px;
+}
+
+/* ===== Responsive ===== */
+@media (max-width: 760px) {
+  .player-wrapper { margin: 12px; max-width: none; border-radius: 8px; }
+  .music-list-panel { display: none; }
+  .control-panel { padding: 16px; }
+  .main-controls { justify-content: center; }
+  .refresh-row { justify-content: center; }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  * { transition: none !important; }
+}
+</style>
+</head>
+<body>
+
+<div class="player-wrapper" id="player">
+  <!-- Left: Music List -->
+  <div class="music-list-panel">
+    <h4>Music Library</h4>
+    <ul class="music-list" id="musicList">
+      <li class="selected">夏日倾情 - 林俊杰</li>
+      <li>夜空中最亮的星 - 逃跑计划</li>
+      <li>稻香 - 周杰伦</li>
+      <li>平凡之路 - 朴树</li>
+      <li>成都 - 赵雷</li>
+      <li>南山南 - 马頔</li>
+      <li>送你一朵小红花 - 赵英俊</li>
+      <li>年少有为 - 李荣浩</li>
+    </ul>
+  </div>
+
+  <!-- Right: Control Panel -->
+  <div class="control-panel">
+    <div class="track-title" id="trackTitle">夏日倾情 - 林俊杰</div>
+
+    <!-- Main Controls: Previous | Play/Pause | Next | Stop | Repeat -->
+    <div class="main-controls">
+      <button class="btn btn-icon" id="prevBtn" title="Previous (←)" aria-label="Previous">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+      </button>
+      <button class="btn btn-icon large primary" id="playBtn" title="Play/Pause (Space)" aria-label="Play">
+        <svg id="playIcon" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
+        <svg id="pauseIcon" viewBox="0 0 24 24" fill="currentColor" style="display:none"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+      </button>
+      <button class="btn btn-icon" id="nextBtn" title="Next (→)" aria-label="Next">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6h2v12h-2z"/></svg>
+      </button>
+      <button class="btn btn-icon" id="stopBtn" title="Stop" aria-label="Stop" disabled>
+        <svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12"/></svg>
+      </button>
+      <div class="chk-wrap" id="repeatWrap">
+        <input type="checkbox" id="repeatChk" disabled>
+        <span class="chk-box"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="1 4 1 10 7 10"/></svg></span>
+        <span class="chk-label">Repeat</span>
+      </div>
+    </div>
+
+    <!-- Refresh Row -->
+    <div class="refresh-row">
+      <button class="btn btn-text primary" id="refreshBtn" title="Refresh Music List">Refresh Music List</button>
+    </div>
+
+    <!-- Progress Row -->
+    <div class="progress-row">
+      <span class="time-label start" id="currentTime">0:00</span>
+      <div class="progress-track" id="progressTrack" role="slider" aria-label="Playback progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0">
+        <div class="progress-fill" id="progressFill"></div>
+        <div class="progress-thumb" id="progressThumb"></div>
+      </div>
+      <span class="time-label end" id="totalTime">3:45</span>
+    </div>
+  </div>
+</div>
+
+<!-- Style Switcher -->
+<div class="style-switcher" id="styleSwitcher">
+  <label>Style:</label>
+  <button class="style-btn" data-style="glassmorphism">Glassmorphism</button>
+  <button class="style-btn" data-style="neumorphism">Neumorphism</button>
+  <button class="style-btn" data-style="material-flat">Material Flat</button>
+  <button class="style-btn" data-style="gradient-rounded">Gradient Rounded</button>
+  <button class="style-btn" data-style="spotify-circular">Spotify Circular</button>
+  <button class="style-btn" data-style="minimal-icon">Minimal Icon</button>
+  <button class="style-btn" data-style="retro-pixel">Retro Pixel</button>
+  <button class="style-btn" data-style="outline-ghost">Outline Ghost</button>
+</div>
+
+<div class="kbd-hint">1-8: Switch style | <kbd>Space</kbd>: Play/Pause | <kbd>←</kbd>: Previous | <kbd>→</kbd>: Next | <kbd>S</kbd>: Stop</div>
+
+<script>
+// ===== State =====
+let isPlaying = false;
+let progress = 0;
+let currentStyle = 'glassmorphism';
+const duration = 225000; // 3:45 in ms
+let progressAnim = null;
+
+// ===== DOM Elements =====
+const player = document.getElementById('player');
+const playBtn = document.getElementById('playBtn');
+const prevBtn = document.getElementById('prevBtn');
+const nextBtn = document.getElementById('nextBtn');
+const playIcon = document.getElementById('playIcon');
+const pauseIcon = document.getElementById('pauseIcon');
+const stopBtn = document.getElementById('stopBtn');
+const repeatChk = document.getElementById('repeatChk');
+const repeatWrap = document.getElementById('repeatWrap');
+const refreshBtn = document.getElementById('refreshBtn');
+const progressTrack = document.getElementById('progressTrack');
+const progressFill = document.getElementById('progressFill');
+const progressThumb = document.getElementById('progressThumb');
+const currentTimeEl = document.getElementById('currentTime');
+const totalTimeEl = document.getElementById('totalTime');
+const musicList = document.getElementById('musicList');
+const trackTitle = document.getElementById('trackTitle');
+const styleSwitcher = document.getElementById('styleSwitcher');
+
+// ===== Helpers =====
+function fmt(ms) {
+  const s = Math.floor(ms / 1000);
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+  return `${m}:${sec.toString().padStart(2,'0')}`;
+}
+
+function setPlaying(playing) {
+  isPlaying = playing;
+  playIcon.style.display = playing ? 'none' : 'block';
+  pauseIcon.style.display = playing ? 'block' : 'none';
+  playBtn.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+  stopBtn.disabled = !playing;
+  // Prev/Next enabled whenever a track is selected (not just when playing)
+  repeatWrap.classList.toggle('disabled', !playing);
+  repeatChk.disabled = !playing;
+  if (!playing) { repeatChk.checked = false; updateRepeatUI(); }
+}
+
+function updateRepeatUI() {
+  repeatChk.checked ? repeatChk.setAttribute('aria-checked','true') : repeatChk.removeAttribute('aria-checked');
+}
+
+function setProgress(pct) {
+  progress = Math.max(0, Math.min(100, pct));
+  progressFill.style.width = progress + '%';
+  progressThumb.style.left = progress + '%';
+  progressTrack.setAttribute('aria-valuenow', Math.round(progress));
+  currentTimeEl.textContent = fmt(progress / 100 * duration);
+}
+
+function animateProgress() {
+  if (!isPlaying) return;
+  const step = (100 / (duration / 100)) * 16; // ~60fps
+  progress += step;
+  if (progress >= 100) { progress = 100; setPlaying(false); }
+  setProgress(progress);
+  progressAnim = requestAnimationFrame(animateProgress);
+}
+
+// ===== Style Switching =====
+function applyStyle(style) {
+  currentStyle = style;
+  player.dataset.style = style;
+  styleSwitcher.querySelectorAll('.style-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.style === style);
+  });
+  // Update progress track colors via CSS vars
+  // (handled by CSS [data-style] selectors)
+}
+
+// ===== Event Listeners =====
+playBtn.addEventListener('click', () => {
+  setPlaying(!isPlaying);
+  if (isPlaying) { progressAnim = requestAnimationFrame(animateProgress); }
+  else { cancelAnimationFrame(progressAnim); }
+});
+
+prevBtn.addEventListener('click', () => {
+  // Simulate previous track
+  const items = musicList.querySelectorAll('li');
+  const currentIdx = Array.from(items).findIndex(li => li.classList.contains('selected'));
+  const prevIdx = (currentIdx - 1 + items.length) % items.length;
+  items[currentIdx].classList.remove('selected');
+  items[prevIdx].classList.add('selected');
+  trackTitle.textContent = items[prevIdx].textContent;
+  setProgress(0);
+});
+
+nextBtn.addEventListener('click', () => {
+  // Simulate next track
+  const items = musicList.querySelectorAll('li');
+  const currentIdx = Array.from(items).findIndex(li => li.classList.contains('selected'));
+  const nextIdx = (currentIdx + 1) % items.length;
+  items[currentIdx].classList.remove('selected');
+  items[nextIdx].classList.add('selected');
+  trackTitle.textContent = items[nextIdx].textContent;
+  setProgress(0);
+});
+
+stopBtn.addEventListener('click', () => {
+  setPlaying(false);
+  cancelAnimationFrame(progressAnim);
+  setProgress(0);
+});
+
+repeatChk.addEventListener('change', updateRepeatUI);
+
+refreshBtn.addEventListener('click', () => {
+  // Simulate refresh
+  refreshBtn.textContent = 'Refreshed!';
+  setTimeout(() => refreshBtn.textContent = 'Refresh Music List', 1000);
+});
+
+// Progress track click/drag
+let isDragging = false;
+progressTrack.addEventListener('mousedown', (e) => {
+  if (e.target === progressThumb) return;
+  isDragging = true;
+  progressTrack.classList.add('dragging');
+  seek(e);
+});
+window.addEventListener('mousemove', (e) => { if (isDragging) seek(e); });
+window.addEventListener('mouseup', () => { isDragging = false; progressTrack.classList.remove('dragging'); });
+
+function seek(e) {
+  const rect = progressTrack.getBoundingClientRect();
+  const pct = (e.clientX - rect.left) / rect.width * 100;
+  setProgress(pct);
+}
+
+// Keyboard
+document.addEventListener('keydown', (e) => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.code === 'Space') { e.preventDefault(); playBtn.click(); }
+  else if (e.code === 'ArrowLeft') { e.preventDefault(); prevBtn.click(); }
+  else if (e.code === 'ArrowRight') { e.preventDefault(); nextBtn.click(); }
+  else if (e.code === 'KeyS') { stopBtn.click(); }
+  else if (e.code >= 'Digit1' && e.code <= 'Digit8') {
+    const styles = ['glassmorphism','neumorphism','material-flat','gradient-rounded','spotify-circular','minimal-icon','retro-pixel','outline-ghost'];
+    applyStyle(styles[parseInt(e.code.slice(-1)) - 1]);
+  }
+});
+
+// Music list selection
+musicList.addEventListener('click', (e) => {
+  const li = e.target.closest('li');
+  if (!li) return;
+  musicList.querySelectorAll('li').forEach(l => l.classList.remove('selected'));
+  li.classList.add('selected');
+  trackTitle.textContent = li.textContent;
+  setPlaying(false);
+  cancelAnimationFrame(progressAnim);
+  setProgress(0);
+  stopBtn.disabled = true;
+  repeatWrap.classList.add('disabled');
+  repeatChk.disabled = true;
+  repeatChk.checked = false;
+  updateRepeatUI();
+  // Prev/Next stay enabled as long as a track is selected
+});
+
+// Style switcher buttons
+styleSwitcher.querySelectorAll('.style-btn').forEach(btn => {
+  btn.addEventListener('click', () => applyStyle(btn.dataset.style));
+});
+
+// Initial
+applyStyle('glassmorphism');
+setProgress(0);
+</script>
+</body>
+</html>
