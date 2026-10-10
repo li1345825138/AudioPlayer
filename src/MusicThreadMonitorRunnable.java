@@ -32,6 +32,7 @@ public class MusicThreadMonitorRunnable implements Runnable {
 
     @Override
     public void run() {
+        Diag.log("会话 " + session.id() + " 监视线程启动");
         while (musicControlPanel.isCurrentSession(session) && session.isActive()) {
             musicControlPanel.updateProgress(session);
             try {
@@ -41,6 +42,8 @@ public class MusicThreadMonitorRunnable implements Runnable {
                 return;
             }
         }
+        Diag.log("会话 " + session.id() + " 监视线程退出：isCurrentSession="
+                + musicControlPanel.isCurrentSession(session) + " isActive=" + session.isActive());
         // 会话已被停止或切歌取代时，endSession 会直接忽略，界面归取代者管
         musicControlPanel.endSession(session);
     }

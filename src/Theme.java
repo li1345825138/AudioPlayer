@@ -70,11 +70,14 @@ public final class Theme {
     public final float disabledAlpha;
 
     // ---- 字体 ----
+    /** 实际解析到的字体族名（中文楷体，找不到时按 Fonts 的候选链回退） */
+    public final String fontFamily;
     public final Font fontTitle;
     public final Font fontItem;
     public final Font fontLabel;
     public final Font fontButton;
-    public final Font fontMono;
+    /** 时间显示用的字体。楷体的数字本身等宽，所以不另配等宽字体，整套界面统一一个族 */
+    public final Font fontTime;
     public final Font fontListHeading;
 
     /** Glassmorphism 主题，本项目的固定外观 */
@@ -129,12 +132,13 @@ public final class Theme {
 
         t.disabledAlpha = 0.4f;
 
-        Font base = new Font(Font.SANS_SERIF, Font.PLAIN, 12);
+        t.fontFamily = Fonts.resolveKaiFamily();
+        Font base = new Font(t.fontFamily, Font.PLAIN, 12);
         t.fontTitle = base.deriveFont(Font.PLAIN, 14f);
         t.fontItem = base.deriveFont(Font.PLAIN, 12f);
         t.fontLabel = base.deriveFont(Font.PLAIN, 11f);
         t.fontButton = base.deriveFont(Font.PLAIN, 12f);
-        t.fontMono = new Font(Font.MONOSPACED, Font.PLAIN, 11);
+        t.fontTime = base.deriveFont(Font.PLAIN, 11f);
         t.fontListHeading = base.deriveFont(Font.PLAIN, 11f);
     });
 
@@ -183,11 +187,12 @@ public final class Theme {
         this.hoverShadow = builder.hoverShadow;
         this.thumbGlow = builder.thumbGlow;
         this.disabledAlpha = builder.disabledAlpha;
+        this.fontFamily = builder.fontFamily;
         this.fontTitle = builder.fontTitle;
         this.fontItem = builder.fontItem;
         this.fontLabel = builder.fontLabel;
         this.fontButton = builder.fontButton;
-        this.fontMono = builder.fontMono;
+        this.fontTime = builder.fontTime;
         this.fontListHeading = builder.fontListHeading;
     }
 
@@ -250,11 +255,12 @@ public final class Theme {
         private Shadow hoverShadow;
         private Shadow thumbGlow;
         private float disabledAlpha;
+        private String fontFamily;
         private Font fontTitle;
         private Font fontItem;
         private Font fontLabel;
         private Font fontButton;
-        private Font fontMono;
+        private Font fontTime;
         private Font fontListHeading;
     }
 }

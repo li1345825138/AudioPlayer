@@ -80,7 +80,9 @@
 - 查询：`getSelectedIndex()`、`getSelectedTrack()`、`getTrackCount()`、`getState()`、`getPositionMs()`、`getDurationMs()`、`getProgressPercent()`、`isSeeking()`。
 - 切歌不自动发生：模型里没有任何"曲末推进下一首"的迁移。
 
-**新增 `Theme`（主题 token 对象）**——颜色 / 圆角 / 阴影 / 描边 / 字号的取值集合，绘制代码只读 token。本期只提供一个 Glassmorphism 实现，绑定写在一处（见 ADR：只固化 Glassmorphism）。
+**新增 `Theme`（主题 token 对象）**——颜色 / 圆角 / 阴影 / 描边 / 字号 / 字体族的取值集合，绘制代码只读 token。本期只提供一个 Glassmorphism 实现，绑定写在一处（见 ADR：只固化 Glassmorphism）。
+
+**界面字体为中文楷体**，由 `Fonts` 按候选链解析出实际可用的族名（`KaiTi` / `楷体` / `STKaiti` / `华文楷体` / … ），全无则退回中文族再到逻辑无衬线——Swing 对不认识的族名不报错、会静默回落到 Dialog，所以必须显式探测而不能硬写名字。时间标签不另配等宽字体：实测 KaiTi 十个数字都是 6px 等宽，"8:88" 与 "1:11" 同为 24px，不会跳动。
 
 **`MusicControlPanel`**——重写为视图 + 事件转发：
 
@@ -121,7 +123,17 @@
 - **消除自旋忙等**：播放启动路径上的 `while (!this.musicRunnable.isPlaying());` 换成显式等待，不再空转占核。
 - **键盘**：只保留空格播放 / 暂停；不新增 ←/→/S 快捷键。
 - **Repeat 语义**：作用于单曲（`Clip.loop`），不推进曲库。
-- **音频引擎**：`AudioStreamRunnable` 的对外行为不变（`MusicStatus` 的三个取值与含义保持）。两个例外经事后追认：一是为消除自旋忙等而新增的状态信号与 `awaitPlaying(timeout)`，二是 `pauseAudioStream()` 里把 `status = Pause` 挪到 `clip.stop()` 之前——否则在"已 stop、状态还没写成 Pause"的瞬间，监视线程会看到"既没在播也没暂停"而误判成曲目播完，把界面打回停止态。
+- **音频引擎**：`AudioStreamRunnable` 的对外行为不变（`MusicStatus` 的三个取值与含义保持）。三处例外经事后追认：一是为消除自旋忙等而新增的状态信号与 `awaitPlaying(timeout)`；二是 `pauseAudioStream()` 里把 `status = Pause` 挪到 `clip.stop()` 之前——否则在"已 stop、状态还没写成 Pause"的瞬间，监视线程会看到"既没在播也没暂停"而误判成曲目播完，把界面打回停止态；三是下面这一组（`Clip` 语义用错导致的切歌后暂停/自停）。
+- **`Clip.loop()` 不是设置项，是播放动作**：官方文档说 `loop(count)` *Starts looping playback from the current position*，`count = 0` 表示*停止循环并继续播到结尾*；`start`/`stop` 都不重置播放位置。原先 `setRepeat()` 直接 `clip.loop(...)`，等于把播放指令当开关用——在"引擎已创建但还没开播"的窗口里调用它会凭空起播。现在 `repeat` 是引擎自己的标志位，只在 clip 真在运行时才用 `Clip.loop` 切换，播放时由 `run()`/`resumeAudioStream()` 统一按标志决定 `loop()` 还是 `start()`。
+- **启动途中被暂停**：`pauseAudioStream()` 若在 `run()` 之前到达，只置状态与标志、不误发播放指令；`run()` 看到标志就放弃本次播放。`resumeAudioStream()` 负责从暂停处续播，与 `run()` 走同一段开始播放的逻辑。
+- **"播完了"不能由轮询 `clip.isRunning()` 判定**（这是"点下一首/上一首音乐自己停"的真正成因）：`clip.start()` 是异步的，`isRunning()` 要过一会儿才变 true。监视线程启动后紧接着问一次，拿到 false，就判定"曲目播完"，把整个会话收尾——日志里表现为"监视线程启动"与"监视线程退出：isActive=false"落在同一毫秒。改用 `Clip` 的 `LineEvent.Type.STOP` 事件（文档：*sent when a line ceases ... in response to a stop request, **or because the end of media has been reached***）把状态收成 Stop，`isActive()` 直接读状态——`run()` 里状态是同步置上的，所以刚起播时立即为真，不再有竞态。附带删掉了无人使用的 `isPlaying()` / `isPause()`。
+  - 诊断日志的文件 I/O 恰好能拖慢那几毫秒把该竞态挡住，所以它一度"看起来修好了"；`Diag` 因此改为默认关闭、用 `-Daudioplayer.diag=true` 显式打开。
+- **循环播放时进度位置要取余**：`DataLine.getMicrosecondPosition()` 文档写明它量的是*the number of sample frames rendered from the line **since it was opened***——循环时该值一路累加、永远超过总时长，被钳制后时间表就停在末尾不回零。`getCurrentPosition()` 现在对总时长取余，非循环播放时该值不超过总时长，取余是恒等变换。
+- **等出声不设固定超时**：`Clip` 会把整段音频预加载进内存（本项目 `songs/` 那首是 32 分钟 / 320MB），`clip.open()` 耗时不可预期。原先等 3 秒即判定"启动失败"，现在只在"会话被停止/切歌取代"或"用户按了暂停"时停止等待。
+- **被取代的启动要自己关掉 Clip**：会话在启动途中被停止/切歌取代时，刚 `setMusicProperties()` 打开的那个 Clip 原先没人关，快速连点切歌会持续泄漏 mixer line，攒够后 `AudioSystem.getClip()` 失败会让程序 `System.exit(-1)`。
+- **关闭音频流动幂等**：被取代的启动与取而代之的停止会来关同一个引擎，第二次关闭一旦抛异常就会走到 `stopMusic` 里的 `System.exit(-1)` 把整个程序带走；`closeAudioStream()` 现在靠 `closed` 标志保证可重复调用。
+- **进度条拖动会留下把手拖尾**：拖动时上层按把手矩形（实测 `repaint(11,6,19,18)`，每次 x 只挪 1px）申请重绘，而把手画出的白描边有一半在把手轮廓之外、紫色光晕还要再外扩 4px——**超出这 19×18 的部分永远不落在任何一次重绘范围里**，擦不掉，攒起来就是一条拖尾（截图采样为纯 `FFFFFF`、沿拖拽路径重叠成带，与"白环 + 光晕"吻合）。修法是让滑块把任何"小于自身"的重绘申请扩成整块重绘：滑块很小又自带背景，整块重绘最省事。**注意：把滑块改成不透明自铺背景并不能解决**——它确实会擦，但只在被要求的那一小块里擦。定位手段是在滑块里记录每次 `repaint` 的矩形与调用栈（`-Daudioplayer.diag=true`），而不是继续推理。
+
 - **视觉验证**：用离屏渲染把面板画成 PNG 自查并迭代，交工时附 PNG；真实窗口由用户验收。
 
 ## Testing Decisions

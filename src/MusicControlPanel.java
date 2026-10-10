@@ -1,4 +1,5 @@
 import javax.swing.DefaultListModel;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
@@ -55,8 +56,13 @@ public class MusicControlPanel extends JPanel {
 
     private static final String PLACEHOLDER = "<== Select Music From Left Side First";
 
-    /** 等引擎启动的上限，超出就当作启动失败 */
-    private static final long ENGINE_START_TIMEOUT_MS = 3000;
+    /**
+     * 等待引擎出声时的轮询间隔。
+     * 这里刻意不设"启动失败"的截止时间：Clip 会把整段音频预加载进内存，
+     * 本机 songs/ 里那首是 32 分钟 / 320MB 的 wav，光 clip.open 就可能吃掉好几秒。
+     * 用固定超时会把慢启动误判成失败，顺手把整个播放会话收尾——听起来就是音乐自己停了。
+     */
+    private static final long ENGINE_START_POLL_MS = 200;
 
     private final Theme theme = Theme.GLASSMORPHISM;
 
@@ -94,6 +100,9 @@ public class MusicControlPanel extends JPanel {
 
     /** 当前播放会话，null 表示没有活跃的播放会话 */
     private PlaybackSession currentSession;
+
+    /** 当前会话是否已经有监视线程在跑。启动失败或启动途中被暂停时会没有，续播时要补上 */
+    private boolean monitorRunning;
 
     /** 会话代号计数器。停止、切歌、收尾时自增，让在途的启动与旧监视线程一并失效 */
     private long sessionCounter;
@@ -259,8 +268,12 @@ public class MusicControlPanel extends JPanel {
         placeIconButton(this.playPauseMusicBtn, cursorX, rowTop);
         this.playPauseMusicBtn.setToolTipText("Play (Space)");
         this.playPauseMusicBtn.addActionListener(e -> {
-            if (model.getState() == AudioStreamRunnable.MusicStatus.Playing) {
+            AudioStreamRunnable.MusicStatus state = model.getState();
+            if (state == AudioStreamRunnable.MusicStatus.Playing) {
                 pausePlayback();
+            } else if (state == AudioStreamRunnable.MusicStatus.Pause) {
+                // 暂停态按下要接着放，不能从头重来（与空格键行为保持一致）
+                resumePlayback();
             } else {
                 startPlayback();
             }
@@ -314,18 +327,17 @@ public class MusicControlPanel extends JPanel {
         int trackWidth = CONTENT_WIDTH - (labelWidth + gap) * 2;
 
         this.currentTimeLabel = new JLabel("0:00");
-        this.currentTimeLabel.setFont(theme.fontMono);
+        this.currentTimeLabel.setFont(theme.fontTime);
         this.currentTimeLabel.setForeground(theme.textMuted);
         this.currentTimeLabel.setHorizontalAlignment(SwingConstants.RIGHT);
         this.currentTimeLabel.setBounds(CONTENT_LEFT, rowTop + 6, labelWidth, 20);
         this.add(this.currentTimeLabel);
 
-        this.progressSlider = new JSlider(0, 100, 0);
+        this.progressSlider = new SelfClearingSlider(theme, this);
         this.progressSlider.setUI(new SeekBarUI(this.progressSlider, theme));
         this.progressSlider.setBounds(CONTENT_LEFT + labelWidth + gap, rowTop, trackWidth, rowHeight);
         this.progressSlider.setFocusable(false);
         this.progressSlider.setEnabled(false);
-        this.progressSlider.setOpaque(false);
         // 拖动中让时间显示跟着手走，落位由 mouseReleased 交给模型
         this.progressSlider.addChangeListener(e -> {
             if (!model.isSeeking()) return;
@@ -356,7 +368,7 @@ public class MusicControlPanel extends JPanel {
         this.add(this.progressSlider);
 
         this.totalTimeLabel = new JLabel("0:00");
-        this.totalTimeLabel.setFont(theme.fontMono);
+        this.totalTimeLabel.setFont(theme.fontTime);
         this.totalTimeLabel.setForeground(theme.textMuted);
         this.totalTimeLabel.setHorizontalAlignment(SwingConstants.LEFT);
         this.totalTimeLabel.setBounds(CONTENT_RIGHT - labelWidth, rowTop + 6, labelWidth, 20);
@@ -401,25 +413,55 @@ public class MusicControlPanel extends JPanel {
         refreshControls();
 
         virtualMusicThreadService.execute(() -> {
+            Diag.log("会话 " + ticket + " 启动：开始收尾上一个会话 " + (previous == null ? "无" : previous.id()));
             if (previous != null) previous.engine().stopMusic();
+            Diag.log("会话 " + ticket + " 旧引擎已停");
 
             AudioStreamRunnable engine = new AudioStreamRunnable();
             engine.setMusicProperties(musicPath, track);
             PlaybackSession session = new PlaybackSession(engine, ticket);
+            Diag.log("会话 " + ticket + " 新引擎已加载：" + track);
 
+            boolean superseded;
             synchronized (engineLock) {
-                if (ticket != sessionCounter) return;   // 期间已被停止或切歌
-                currentSession = session;
-                // 在锁内提交播放：与停止互斥，杜绝"界面已经停了、声音却放出来"
-                virtualMusicThreadService.execute(engine);
+                superseded = ticket != sessionCounter;   // 期间已被停止或切歌
+                if (!superseded) {
+                    currentSession = session;
+                    // 在锁内提交播放：与停止互斥，杜绝"界面已经停了、声音却放出来"
+                    virtualMusicThreadService.execute(engine);
+                    Diag.log("会话 " + ticket + " 已提交播放");
+                }
             }
 
-            if (!engine.awaitPlaying(ENGINE_START_TIMEOUT_MS) || !isCurrentSession(session)) {
-                // 启动超时，收尾回停止态，免得界面显示在播却一直没有声音
-                endSession(session);
+            if (superseded) {
+                Diag.log("会话 " + ticket + " 期间已被取代，放弃启动并关闭引擎");
+                // 刚打开的 Clip 得自己关掉，否则 mixer line 一直泄漏
+                virtualMusicThreadService.execute(engine::stopMusic);
                 return;
             }
-            virtualMusicThreadService.execute(new MusicThreadMonitorRunnable(session, this));
+
+            // 只等它出声，不等超时判失败：慢启动不是失败。
+            // 收手的条件只有两个——会话被停止/切歌取代，或用户按了暂停。
+            long waitStart = System.currentTimeMillis();
+            while (!engine.awaitPlaying(ENGINE_START_POLL_MS)) {
+                if (!isCurrentSession(session)) {
+                    Diag.log("会话 " + ticket + " 等待出声期间被取代，关闭引擎");
+                    // 已被取代，刚打开的 Clip 自己关掉，否则 mixer line 一直泄漏
+                    virtualMusicThreadService.execute(engine::stopMusic);
+                    return;
+                }
+                if (model.getState() == AudioStreamRunnable.MusicStatus.Pause) {
+                    Diag.log("会话 " + ticket + " 等待出声期间用户按了暂停");
+                    return;
+                }
+            }
+            Diag.log("会话 " + ticket + " 已出声，等待耗时 " + (System.currentTimeMillis() - waitStart) + "ms");
+
+            synchronized (engineLock) {
+                if (ticket != sessionCounter) return;
+                monitorRunning = true;
+                virtualMusicThreadService.execute(new MusicThreadMonitorRunnable(session, this));
+            }
         });
     }
 
@@ -444,7 +486,18 @@ public class MusicControlPanel extends JPanel {
         if (session == null) return;
         model.play();
         refreshControls();
-        virtualMusicThreadService.execute(session.engine());
+
+        AudioStreamRunnable engine = session.engine();
+        boolean startMonitor;
+        synchronized (engineLock) {
+            // 启动途中被暂停的会话从来没挂上监视线程，续播时补一个，否则进度永远不会走
+            startMonitor = !monitorRunning;
+            monitorRunning = true;
+        }
+        virtualMusicThreadService.execute(engine::resumeAudioStream);
+        if (startMonitor) {
+            virtualMusicThreadService.execute(new MusicThreadMonitorRunnable(session, this));
+        }
     }
 
     /** 停止播放并释放音频流，进度归零 */
@@ -489,13 +542,18 @@ public class MusicControlPanel extends JPanel {
     }
 
     /**
-     * 一次播放会话收尾：曲目自然播完，或引擎启动超时。
+     * 曲目自然播完，收尾一次播放会话。由监视线程调用。
      * 已经被停止或切歌取代的会话直接忽略，界面归取代者管。
      */
     public void endSession(PlaybackSession session) {
         synchronized (engineLock) {
-            if (session != currentSession) return;
+            if (session != currentSession) {
+                Diag.log("会话 " + session.id() + " 请求收尾，但它已不是当前会话，忽略");
+                return;
+            }
+            Diag.log("会话 " + session.id() + " 收尾：界面复位为停止");
             currentSession = null;
+            monitorRunning = false;
             sessionCounter++;
         }
         virtualMusicThreadService.execute(session.engine()::stopMusic);
@@ -621,6 +679,7 @@ public class MusicControlPanel extends JPanel {
             sessionCounter++;
             PlaybackSession previous = currentSession;
             currentSession = null;
+            monitorRunning = false;
             return previous;
         }
     }
@@ -675,7 +734,7 @@ public class MusicControlPanel extends JPanel {
 
         /** 引擎是否还在播或暂停中（播完、停止后为 false） */
         public boolean isActive() {
-            return engine.isPlaying() || engine.isPause();
+            return engine.isActive();
         }
 
         private AudioStreamRunnable engine() {
@@ -685,6 +744,59 @@ public class MusicControlPanel extends JPanel {
         /** 仅供诊断与测试断言使用 */
         public long id() {
             return id;
+        }
+    }
+
+    /**
+     * 自清除的滑块。
+     * 非不透明的子组件靠祖先组件在脏区里重画背景来擦掉上一次的像素；只要这个区域算少了，
+     * 拖动时就会留下上一帧的把手（白环 + 光晕）形成拖尾。
+     * 这里让它自己把整块背景铺成和面板同一段渐变，每次重画都自擦，不依赖祖先的重绘范围。
+     *
+     * @author li1345825138
+     * @date 10/10/2026
+     */
+    private static class SelfClearingSlider extends JSlider {
+
+        private final Theme theme;
+
+        private final JComponent gradientSource;
+
+        SelfClearingSlider(Theme theme, JComponent gradientSource) {
+            super(0, 100, 0);
+            this.theme = theme;
+            this.gradientSource = gradientSource;
+            setOpaque(true);
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            // 面板的渐变是按面板自身高度铺的，这里要按"我在面板里的位置"错位接上同一段
+            int offsetY = -getY();
+            g2.setPaint(new GradientPaint(0, offsetY, theme.gradientTop,
+                    0, offsetY + gradientSource.getHeight(), theme.gradientBottom));
+            g2.fillRect(0, 0, getWidth(), getHeight());
+            g2.dispose();
+            // 轨道与把手是 SliderUI 在 super.paintComponent 里通过 ui.update() 画的，不能跳过
+            super.paintComponent(g);
+        }
+
+        /**
+         * 把"只重绘把手那一小块"的申请扩成整块重绘。
+         * 拖动时上层按把手矩形（约 19×18）申请重绘，而把手实际画出的描边有一半在它外面、
+         * 光晕还要再往外 4px——超出去的那一圈永远不落在任何一次重绘范围里，擦不掉，
+         * 攒起来就是拖动时那条把手拖尾。滑块本身很小又自带背景，整块重绘最省事。
+         */
+        @Override
+        public void repaint(long tm, int x, int y, int width, int height) {
+            boolean partial = width > 0 && height > 0
+                    && (width < getWidth() || height < getHeight());
+            if (partial) {
+                super.repaint(tm, 0, 0, getWidth(), getHeight());
+            } else {
+                super.repaint(tm, x, y, width, height);
+            }
         }
     }
 

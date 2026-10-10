@@ -1,6 +1,7 @@
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.Clip;
+import javax.sound.sampled.LineEvent;
 import javax.sound.sampled.LineUnavailableException;
 import javax.sound.sampled.UnsupportedAudioFileException;
 import java.io.File;
@@ -23,6 +24,15 @@ public class AudioStreamRunnable implements Runnable {
 
     // 状态变化的信号，供等待开始的调用方阻塞等待，取代自旋忙等
     private final Object statusLock = new Object();
+
+    // 是否单曲循环。只是标志位，真正的循环在开始播放时（或播放中切换时）才交给 Clip
+    private volatile boolean repeat;
+
+    // 用户是否已经要求暂停。用来处理"启动还没完成就被暂停"这一种时序
+    private volatile boolean paused;
+
+    // 音频流是否已经关闭，用来让关闭动作可重复调用
+    private volatile boolean closed;
 
     // music file full path
     private String musicFullPath;
@@ -71,11 +81,19 @@ public class AudioStreamRunnable implements Runnable {
         StringBuilder sb = new StringBuilder(musicPath);
         sb.append(musicName).append(".wav");
         this.musicFullPath = sb.toString();
+        long start = System.currentTimeMillis();
         try {
             initialAudioStream();
+            Diag.log("加载完成 " + musicName + "，耗时 " + (System.currentTimeMillis() - start) + "ms");
         } catch (Exception e) {
+            // 只捕 Exception 会漏掉 OutOfMemoryError：那样异常会直接掀掉这个虚拟线程，
+            // 界面还停在"播放中"，看不出任何征兆
+            Diag.log("加载音频失败 " + musicName, e);
             System.err.println("Exception occur on initial the Audio Stream");
             System.exit(-1);
+        } catch (Throwable t) {
+            Diag.log("加载音频抛出非 Exception 错误 " + musicName, t);
+            throw t;
         }
     }
 
@@ -88,6 +106,17 @@ public class AudioStreamRunnable implements Runnable {
         this.clip.open(this.audioInputStream);
         this.clip.setFramePosition(0);
         this.status = MusicStatus.Stop;
+        // 曲目自然播完时没有任何人会来改状态，靠这条事件把状态收成 Stop。
+        // 不能靠轮询 clip.isRunning()：它在 start() 之后要过一会儿才变 true，
+        // 会把"刚开始播"误判成"已播完"，监视线程立刻收尾——音乐就自己停了。
+        this.clip.addLineListener(event -> {
+            if (event.getType() != LineEvent.Type.STOP) return;
+            synchronized (statusLock) {
+                // 暂停/停止是我们自己置的状态，别被这条"播完了"盖掉
+                if (this.status == MusicStatus.Playing) this.status = MusicStatus.Stop;
+                statusLock.notifyAll();
+            }
+        });
     }
 
     /**
@@ -97,19 +126,66 @@ public class AudioStreamRunnable implements Runnable {
      * @param repeat repeat condition
      */
     public void setRepeat(boolean repeat) {
-        if (this.clip == null) return;
-        this.clip.loop((repeat) ? Clip.LOOP_CONTINUOUSLY : 0);
+        this.repeat = repeat;
+        // Clip.loop 是播放动作不是设置项：只在真的在播时才用它切换循环，
+        // 否则会对一个还没开播的 Clip 发出播放指令。
+        // 与 pause/close 抢同一把锁，免得检查完 isRunning 又在对方关流时去操作 Clip。
+        synchronized (this) {
+            if (this.clip == null || !this.clip.isRunning()) return;
+            this.clip.loop(repeat ? Clip.LOOP_CONTINUOUSLY : 0);
+        }
     }
 
     /**
      * Pause Music play
-     * 先置状态再停 clip：否则监视线程会瞬间看到"既没在播也没暂停"，误判成曲目播完
+     * 先置状态再停 clip：否则监视线程会瞬间看到"既没在播也没暂停"，误判成曲目播完。
+     * 若暂停发生在启动完成之前，这里只记下标志并叫醒等待方，交由 run() 放弃本次播放。
      */
-    public synchronized void pauseAudioStream() {
+    public void pauseAudioStream() {
         if (this.clip == null) return;
-        this.status = MusicStatus.Pause;
-        this.clip.stop();
-        while (this.clip.isRunning());  // wait for complete stop
+        synchronized (this) {
+            this.paused = true;
+            boolean wasPlaying = this.status == MusicStatus.Playing;
+            synchronized (statusLock) {
+                this.status = MusicStatus.Pause;
+                statusLock.notifyAll();
+            }
+            if (!wasPlaying) return;   // 还没开播，没有正在响的声音要停
+            this.clip.stop();
+            while (this.clip.isRunning());  // wait for complete stop
+        }
+    }
+
+    /**
+     * 从暂停处继续播放
+     * Clip 的 start/stop 不重置播放位置，所以继续播和首次播对 Clip 的操作相同
+     */
+    public void resumeAudioStream() {
+        if (this.clip == null) return;
+        synchronized (this) {
+            this.paused = false;
+            playFromCurrentPosition();
+        }
+    }
+
+    /** 从当前位置开始出声。调用方需持有 this 锁。 */
+    private void playFromCurrentPosition() {
+        if (this.paused) {
+            Diag.log("放弃播放：启动途中已被暂停");
+            return;
+        }
+        // loop 也是"从当前位置开始播放"，所以它同时承担了开始播放与开启循环两件事
+        if (this.repeat) {
+            this.clip.loop(Clip.LOOP_CONTINUOUSLY);
+        } else {
+            this.clip.start();
+        }
+        synchronized (statusLock) {
+            this.status = MusicStatus.Playing;
+            statusLock.notifyAll();
+        }
+        Diag.log("开始出声：repeat=" + this.repeat + " position=" + this.clip.getMicrosecondPosition() / 1000 + "ms"
+                + " / 总长 " + this.clip.getMicrosecondLength() / 1000 + "ms");
     }
 
     /**
@@ -118,7 +194,11 @@ public class AudioStreamRunnable implements Runnable {
      * @throws SecurityException if the clip line cannot be close
      */
     private synchronized void closeAudioStream() throws IOException, SecurityException {
+        // 幂等：被取代的启动与取而代之的停止可能都会来关同一个引擎，
+        // 第二次关闭抛异常会走到 stopMusic 的 System.exit(-1)，把整个程序带走
+        if (this.closed) return;
         if (this.audioInputStream == null || this.clip == null) return;
+        this.closed = true;
         this.clip.stop();
         while (this.clip.isRunning());  // wait for complete stop
         this.clip.close();
@@ -126,12 +206,12 @@ public class AudioStreamRunnable implements Runnable {
     }
 
     /**
-     * Get if music clip is running
-     * @return true clip is running, otherwise false
+     * 引擎是否还在一次播放会话之中（正在播或暂停）。
+     * 曲目自然播完时由 Clip 的 STOP 事件把状态收成 Stop。
+     * @return 会话是否仍然活跃
      */
-    public synchronized boolean isPlaying() {
-       if (this.clip == null) return false;
-       return this.clip.isRunning();
+    public boolean isActive() {
+        return this.status != MusicStatus.Stop;
     }
 
     /**
@@ -143,14 +223,6 @@ public class AudioStreamRunnable implements Runnable {
     }
 
     /**
-     * if current status is paused
-     * @return if current is paused
-     */
-    public boolean isPause(){
-        return this.status == MusicStatus.Pause;
-    }
-
-    /**
      * 阻塞等待音频开始播放，取代原来的自旋忙等
      * @param timeoutMs 最长等待毫秒数
      * @return 是否已经进入播放状态
@@ -159,6 +231,8 @@ public class AudioStreamRunnable implements Runnable {
         long deadline = System.currentTimeMillis() + timeoutMs;
         synchronized (statusLock) {
             while (this.status != MusicStatus.Playing) {
+                // 用户在启动期间按了暂停，这不是启动失败，不必空等到超时
+                if (this.paused) return false;
                 long remaining = deadline - System.currentTimeMillis();
                 if (remaining <= 0) return false;
                 try {
@@ -178,7 +252,14 @@ public class AudioStreamRunnable implements Runnable {
      */
     public long getCurrentPosition() {
         if (this.clip == null) return 0;
-        return this.clip.getMicrosecondPosition() / 1000;
+        long position = this.clip.getMicrosecondPosition() / 1000;
+        long total = getTotalDuration();
+        // DataLine 的位置是"音频线打开以来的累计量"，循环播放时它会一直超过总时长，
+        // 取余才是本轮循环内的位置——否则时间表播到末尾就卡住不回零
+        if (total > 0 && position > total) {
+            position %= total;
+        }
+        return position;
     }
 
     /**
@@ -208,10 +289,13 @@ public class AudioStreamRunnable implements Runnable {
      */
     public synchronized void stopMusic() {
         if (this.clip == null) return;
+        // closed 之后不能再去问 Clip 位置，已关闭的数据线行为未定义
+        Diag.log("关闭引擎：" + (closed ? "已关闭过" : "已播放到 " + this.clip.getMicrosecondPosition() / 1000 + "ms"));
         try {
             closeAudioStream();
             this.status = MusicStatus.Stop;
         } catch (Exception e) {
+            Diag.log("关闭音频流失败", e);
             System.err.println("Exception occur on stop music");
             System.exit(-1);
         }
@@ -222,10 +306,8 @@ public class AudioStreamRunnable implements Runnable {
 
         // Just for secure check
         if (this.audioInputStream == null || this.clip == null) return;
-        synchronized (statusLock) {
-            this.clip.start();
-            this.status = MusicStatus.Playing;
-            statusLock.notifyAll();
+        synchronized (this) {
+            playFromCurrentPosition();
         }
     }
 }
