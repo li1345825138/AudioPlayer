@@ -55,11 +55,15 @@ public class PreviewRenderer {
     private static void renderStates(Path songsDir, Path outputDir) throws Exception {
         JFrame frame = new JFrame();
         frame.setUndecorated(true);
-        MusicControlPanel panel = new MusicControlPanel(songsDir + File.separator);
+        // 引擎换成内存替身：状态归播放会话之后，渲染"播放中"必须真的把会话驱到播放中，
+        // 而替身不必开音频设备
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        MusicControlPanel panel = new MusicControlPanel(songsDir + File.separator, engines);
         frame.add(panel);
         frame.pack();
 
         Object model = field(panel, "model");
+        PlaybackSession playback = (PlaybackSession) field(panel, "playback");
         GlassIconButton playButton = (GlassIconButton) field(panel, "playPauseMusicBtn");
         GlassIconButton previousButton = (GlassIconButton) field(panel, "previousMusicBtn");
         GlassListCellRenderer renderer = (GlassListCellRenderer) field(panel, "listRenderer");
@@ -79,7 +83,8 @@ public class PreviewRenderer {
         previousButton.getModel().setRollover(false);
 
         // 3. 播放中，进度约 39%；进度条把手按原型只在悬停时显形
-        invoke(model, "play");
+        playback.play(TRACKS[0] + ".wav");
+        invoke(panel, "refreshControls");
         invoke(model, "setDurationMs", 225_000L);
         invoke(model, "tick", 88_000L);
         syncPanel(panel);
@@ -92,6 +97,7 @@ public class PreviewRenderer {
 
         // 5. 播放中勾选 Repeat：确认自绘对勾画得对
         javax.swing.JCheckBox repeat = (javax.swing.JCheckBox) field(panel, "repeatCheckBox");
+        // 与真实点击同一条路径：勾选框先选中自己，ActionListener 再把选择交给会话
         repeat.setSelected(true);
         BufferedImage repeating = writePng(panel, outputDir.resolve("06-repeat-checked.png"));
         writeZoom(repeating, outputDir.resolve("07-repeat-zoom.png"));

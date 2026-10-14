@@ -3,7 +3,8 @@ import java.util.List;
 
 /**
  * 播放模型。
- * 曲库、选中曲目、播放状态、进度的唯一真相。
+ * 曲库、选中曲目、以及**用于显示**的进度。
+ * 播放状态与"手上留着哪一首"不在这里——它们属于播放会话（PlaybackSession）。
  * 刻意不引用任何 Swing 组件与音频类型，因此可以在无图形环境下直接跑断言测试。
  *
  * @author li1345825138
@@ -16,9 +17,6 @@ public class PlaybackModel {
 
     /** 选中曲目的索引，-1 表示未选中 */
     private int selectedIndex = -1;
-
-    /** 当前播放状态 */
-    private PlaybackState state = PlaybackState.Stopped;
 
     /** 当前播放位置（毫秒） */
     private long positionMs;
@@ -36,7 +34,6 @@ public class PlaybackModel {
     public void setLibrary(List<String> names) {
         this.library = new ArrayList<>(names);
         this.selectedIndex = -1;
-        this.state = PlaybackState.Stopped;
         this.positionMs = 0;
         this.durationMs = 0;
         this.seeking = false;
@@ -60,13 +57,12 @@ public class PlaybackModel {
     }
 
     /**
-     * 选中指定索引的曲目，越界时忽略。选中会回到停止态并把进度归零。
+     * 选中指定索引的曲目，越界时忽略。选中会把显示进度归零。
      * @param index 曲目索引
      */
     public void selectTrack(int index) {
         if (index < 0 || index >= library.size()) return;
         this.selectedIndex = index;
-        this.state = PlaybackState.Stopped;
         this.positionMs = 0;
         this.durationMs = 0;
         this.seeking = false;
@@ -96,38 +92,8 @@ public class PlaybackModel {
         this.seeking = false;
     }
 
-    public PlaybackState getState() {
-        return state;
-    }
-
-    /**
-     * 播放当前选中曲目。未选中曲目时不会改变状态。
-     * @return 是否成功进入播放态
-     */
-    public boolean play() {
-        if (getSelectedTrack() == null) return false;
-        this.state = PlaybackState.Playing;
-        return true;
-    }
-
-    /** 暂停播放，非播放态下无效果。暂停保留进度，停止不保留。 */
-    public void pause() {
-        if (state != PlaybackState.Playing) return;
-        this.state = PlaybackState.Paused;
-    }
-
-    /** 停止播放并释放音频流，进度归零。 */
-    public void stop() {
-        this.state = PlaybackState.Stopped;
-        this.positionMs = 0;
-        this.seeking = false;
-    }
-
-    /**
-     * 一曲播放到末尾。回到停止态并归零进度，**不切歌**。
-     */
-    public void onTrackEnded() {
-        this.state = PlaybackState.Stopped;
+    /** 进度归零。停止与曲目播完都由播放会话通知，模型只管把显示位置收回去 */
+    public void resetProgress() {
         this.positionMs = 0;
         this.seeking = false;
     }

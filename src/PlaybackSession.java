@@ -171,9 +171,7 @@ public final class PlaybackSession {
         AudioEngine current;
         long duration;
         synchronized (lock) {
-            generation = new Object();
-            state = PlaybackState.Stopped;
-            repeat = false;
+            endGeneration();
             current = engine;
             duration = knownDurationMs;
         }
@@ -191,6 +189,22 @@ public final class PlaybackSession {
             current = engine;
         }
         if (current != null) commands.execute(() -> current.seek(positionMs));
+    }
+
+    /**
+     * 放掉手上留着的那一首并回到停止态。
+     * 给"曲库变了"用：同一个路径上的文件可能已经被换掉，缓存里的音频不再作数。
+     */
+    public void forget() {
+        AudioEngine stale;
+        synchronized (lock) {
+            endGeneration();
+            stale = engine;
+            engine = null;
+            engineTrack = null;
+            knownDurationMs = 0;
+        }
+        if (stale != null) commands.execute(stale::close);
     }
 
     /** 单曲循环。只在播放中生效 */
@@ -265,9 +279,7 @@ public final class PlaybackSession {
         synchronized (lock) {
             // 我们自己的暂停/停止引起的停止不算，引擎侧已经过滤过一层，这里再确认一次状态
             if (state != PlaybackState.Playing) return;
-            generation = new Object();
-            state = PlaybackState.Stopped;
-            repeat = false;
+            endGeneration();
             duration = knownDurationMs;
         }
         notifyStopped(duration);
@@ -288,12 +300,20 @@ public final class PlaybackSession {
         long duration;
         synchronized (lock) {
             if (ticket != generation) return;
-            generation = new Object();
-            state = PlaybackState.Stopped;
-            repeat = false;
+            endGeneration();
             duration = knownDurationMs;
         }
         notifyStopped(duration);
+    }
+
+    /**
+     * 换代并回到停止态：当前这一代作废，在途的装载与进度轮询随后都会看到自己已经过期。
+     * 调用方需持有 lock。
+     */
+    private void endGeneration() {
+        generation = new Object();
+        state = PlaybackState.Stopped;
+        repeat = false;
     }
 
     private void notifyStopped(long durationMs) {

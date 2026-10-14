@@ -40,6 +40,8 @@ public class PlaybackSessionTest {
         resumeDoesNotRewind();
         togglePlayPause();
         repeatClearedWhenPaused();
+        pauseDoesNothingWhenStopped();
+        forgetReleasesTheLoadedTrack();
 
         System.exit(Expect.report(PlaybackSessionTest.class));
     }
@@ -265,6 +267,33 @@ public class PlaybackSessionTest {
         session.pause();
         Expect.isFalse(session.repeat(), "暂停自动取消 Repeat");
         Expect.isTrue(waitUntil(() -> engines.at(0).count("repeat=false") == 1), "引擎侧也要取消");
+    }
+
+    private static void forgetReleasesTheLoadedTrack() {
+        Expect.section("放掉手上那一首");
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        PlaybackSession session = newSession(engines);
+
+        session.play("a.wav");
+        Expect.isTrue(waitUntil(() -> engines.at(0).count("play") == 1), "先播起来");
+
+        // 曲库变了：同一个路径上的文件可能已经被换掉，缓存里的音频不再作数
+        session.forget();
+        Expect.equal(session.state(), PlaybackState.Stopped, "放掉后回到停止");
+        Expect.isTrue(waitUntil(() -> engines.at(0).count("close") == 1), "放掉要关掉音频线");
+
+        session.play("a.wav");
+        Expect.isTrue(waitUntil(() -> engines.count() == 2), "放掉之后再播要重新读盘");
+    }
+
+    private static void pauseDoesNothingWhenStopped() {
+        Expect.section("停止态按暂停无效果");
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        PlaybackSession session = newSession(engines);
+
+        session.pause();
+        Expect.equal(session.state(), PlaybackState.Stopped, "停止态按暂停仍然是停止");
+        Expect.equal(engines.count(), 0, "停止态按暂停不该去碰引擎");
     }
 
     // ================= 小工具 =================

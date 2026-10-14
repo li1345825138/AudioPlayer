@@ -52,17 +52,22 @@ public class PaintDifferentialTest {
         try {
             songsDir = createLibrary();
             frame.setUndecorated(true);
-            MusicControlPanel panel = new MusicControlPanel(songsDir + File.separator);
+            // 引擎换成内存替身：面板一进播放中，进度条才会被启用（把手只在启用时画）
+            FakeEngine.Factory engines = new FakeEngine.Factory();
+            MusicControlPanel panel = new MusicControlPanel(songsDir + File.separator, engines);
             frame.add(panel);
             frame.pack();
 
             Object model = field(panel, "model");
             JSlider slider = (JSlider) field(panel, "progressSlider");
+            PlaybackSession playback = (PlaybackSession) field(panel, "playback");
             invoke(model, "selectTrack", 0);
-            invoke(model, "play");
-            invoke(model, "setDurationMs", 225_000L);
+            playback.play(TRACKS[0] + ".wav");
             invoke(panel, "refreshControls");
             invoke(panel, "renderProgress");
+            // 顺带钉住"面板真的接上了会话"：启用态是从会话的状态读出来的，
+            // 面板要是还留着自己那份状态，这里就会是禁用的
+            Expect.isTrue(slider.isEnabled(), "会话进入播放中之后，进度条应当可用");
             // 把手只在悬停或拖动时显形，而拖尾正是它画出来的——先让它现身
             setField(slider.getUI(), "trackHovered", true);
 
