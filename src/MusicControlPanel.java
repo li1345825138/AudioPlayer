@@ -97,10 +97,16 @@ public class MusicControlPanel extends JPanel {
     private final String musicPath;
     private final ExecutorService virtualMusicThreadService;
 
+    /**
+     * 旧路径不接受引擎事件，靠轮询判活，所以这里给一个空实现。
+     * 第 2 步面板切到播放会话之后，引擎事件才真正有人听，这个常量与整条旧路径一并删掉。
+     */
+    private static final AudioEngine.Listener noEngineEvents = () -> { };
+
     private final Object engineLock = new Object();
 
     /** 当前播放会话，null 表示没有活跃的播放会话 */
-    private PlaybackSession currentSession;
+    private LegacySession currentSession;
 
     /**
      * 已解码音频的缓存，只有一个槽位：记住当前这一首的引擎。
@@ -108,7 +114,7 @@ public class MusicControlPanel extends JPanel {
      * 代价是这一首的 PCM 会一直占着堆，直到换曲目或刷新曲库。见
      * docs/adr/2026-10-14-single-slot-audio-reuse.md
      */
-    private AudioStreamRunnable loadedEngine;
+    private ClipEngine loadedEngine;
 
     /** 缓存里那一首对应的曲目名 */
     private String loadedTrack;
@@ -158,6 +164,16 @@ public class MusicControlPanel extends JPanel {
         for (int i = 0; i < musicNames.length; i++)
             musicNames[i] = musicNames[i].replace(".wav", "");
         return musicNames;
+    }
+
+    /**
+     * 曲目名到文件路径。目录与 .wav 这个约定是曲库侧的知识，
+     * 不往播放会话与音频引擎里带——它们只认路径。
+     * @param track 曲目名（不含扩展名）
+     * @return 曲目文件路径
+     */
+    private String trackPath(String track) {
+        return musicPath + track + ".wav";
     }
 
     /**
@@ -352,10 +368,10 @@ public class MusicControlPanel extends JPanel {
         placeIconButton(this.playPauseMusicBtn, cursorX, rowTop);
         this.playPauseMusicBtn.setToolTipText("Play (Space)");
         this.playPauseMusicBtn.addActionListener(e -> {
-            AudioStreamRunnable.MusicStatus state = model.getState();
-            if (state == AudioStreamRunnable.MusicStatus.Playing) {
+            PlaybackState state = model.getState();
+            if (state == PlaybackState.Playing) {
                 pausePlayback();
-            } else if (state == AudioStreamRunnable.MusicStatus.Pause) {
+            } else if (state == PlaybackState.Paused) {
                 // 暂停态按下要接着放，不能从头重来（与空格键行为保持一致）
                 resumePlayback();
             } else {
@@ -441,10 +457,10 @@ public class MusicControlPanel extends JPanel {
                 long total = model.getDurationMs();
                 long target = Math.round(progressSlider.getValue() / 100.0 * total);
                 model.endSeek(target);
-                PlaybackSession session = currentSession();
+                LegacySession session = currentSession();
                 if (session != null) {
-                    AudioStreamRunnable engine = session.engine();
-                    virtualMusicThreadService.execute(() -> engine.setPosition(target));
+                    ClipEngine engine = session.engine();
+                    virtualMusicThreadService.execute(() -> engine.seek(target));
                 }
                 renderProgress();
             }
@@ -465,8 +481,8 @@ public class MusicControlPanel extends JPanel {
             @Override
             public void keyPressed(KeyEvent e) {
                 if (e.getKeyCode() != KeyEvent.VK_SPACE) return;
-                if (model.getState() == AudioStreamRunnable.MusicStatus.Stop) return;
-                if (model.getState() == AudioStreamRunnable.MusicStatus.Playing) {
+                if (model.getState() == PlaybackState.Stopped) return;
+                if (model.getState() == PlaybackState.Playing) {
                     pausePlayback();
                 } else {
                     resumePlayback();
@@ -483,9 +499,9 @@ public class MusicControlPanel extends JPanel {
         if (track == null) return;
 
         long ticket;
-        PlaybackSession previous;
-        List<AudioStreamRunnable> doomed;
-        final AudioStreamRunnable reusable;
+        LegacySession previous;
+        List<ClipEngine> doomed;
+        final ClipEngine reusable;
         synchronized (engineLock) {
             sessionCounter++;
             ticket = sessionCounter;
@@ -508,16 +524,16 @@ public class MusicControlPanel extends JPanel {
         refreshControls();
 
         virtualMusicThreadService.execute(() -> {
-            for (AudioStreamRunnable engine : doomed) engine.stopMusic();
+            for (ClipEngine engine : doomed) engine.close();
 
             Diag.log("会话 " + ticket + " 启动：" + (reusable == null ? "开始加载 " : "复用已解码的 ") + track);
-            AudioStreamRunnable engine = reusable;
+            ClipEngine engine = reusable;
             if (engine == null) {
-                engine = new AudioStreamRunnable();
-                engine.setMusicProperties(musicPath, track);
+                engine = new ClipEngine(noEngineEvents);
+                engine.load(trackPath(track));
             }
-            final AudioStreamRunnable playing = engine;
-            PlaybackSession session = new PlaybackSession(playing, ticket);
+            final ClipEngine playing = engine;
+            LegacySession session = new LegacySession(playing, ticket);
 
             boolean superseded;
             synchronized (engineLock) {
@@ -532,7 +548,7 @@ public class MusicControlPanel extends JPanel {
                     // 又不能占着 engineLock 去动音频线（EDT 会来抢这把锁读会话）。
                     virtualMusicThreadService.execute(() -> {
                         playing.rewind();
-                        playing.run();
+                        playing.playUnlessPaused();
                     });
                     Diag.log("会话 " + ticket + " 已提交播放");
                 }
@@ -561,7 +577,7 @@ public class MusicControlPanel extends JPanel {
                     endSession(session);
                     return;
                 }
-                if (model.getState() == AudioStreamRunnable.MusicStatus.Pause) {
+                if (model.getState() == PlaybackState.Paused) {
                     Diag.log("会话 " + ticket + " 等待出声期间用户按了暂停");
                     return;
                 }
@@ -577,50 +593,50 @@ public class MusicControlPanel extends JPanel {
     }
 
     /** 只关本次启动自己读盘解出来的引擎。复用中的那一个是缓存里的，不归这次启动管 */
-    private void closeIfNewlyLoaded(AudioStreamRunnable engine, AudioStreamRunnable reused) {
-        if (reused == null) virtualMusicThreadService.execute(engine::stopMusic);
+    private void closeIfNewlyLoaded(ClipEngine engine, ClipEngine reused) {
+        if (reused == null) virtualMusicThreadService.execute(engine::close);
     }
 
     /**
      * 收集本次启动要关掉的引擎。
      * 被取代的旧会话与不再复用的缓存可能指向同一个引擎，这里按引用去重；复用中的那个一律跳过。
      */
-    private static void addDoomed(List<AudioStreamRunnable> doomed, AudioStreamRunnable engine,
-                                  AudioStreamRunnable reusable) {
+    private static void addDoomed(List<ClipEngine> doomed, ClipEngine engine,
+                                  ClipEngine reusable) {
         if (engine == null || engine == reusable || doomed.contains(engine)) return;
         doomed.add(engine);
     }
 
     /** 暂停播放，保留播放位置 */
     private void pausePlayback() {
-        PlaybackSession session = currentSession();
+        LegacySession session = currentSession();
         model.pause();
         repeatCheckBox.setSelected(false);
         refreshControls();
         if (session == null) return;
-        AudioStreamRunnable engine = session.engine();
+        ClipEngine engine = session.engine();
         // 暂停会自动取消 Repeat，必须同时告诉引擎，否则界面显示未勾选、引擎还在单曲循环
         virtualMusicThreadService.execute(() -> {
             engine.setRepeat(false);
-            engine.pauseAudioStream();
+            engine.pause();
         });
     }
 
     /** 从暂停处继续播放 */
     private void resumePlayback() {
-        PlaybackSession session = currentSession();
+        LegacySession session = currentSession();
         if (session == null) return;
         model.play();
         refreshControls();
 
-        AudioStreamRunnable engine = session.engine();
+        ClipEngine engine = session.engine();
         boolean startMonitor;
         synchronized (engineLock) {
             // 启动途中被暂停的会话从来没挂上监视线程，续播时补一个，否则进度永远不会走
             startMonitor = !monitorRunning;
             monitorRunning = true;
         }
-        virtualMusicThreadService.execute(engine::resumeAudioStream);
+        virtualMusicThreadService.execute(engine::play);
         if (startMonitor) {
             virtualMusicThreadService.execute(new MusicThreadMonitorRunnable(session, this));
         }
@@ -628,7 +644,7 @@ public class MusicControlPanel extends JPanel {
 
     /** 停止播放，进度归零。音频线留着不关，这一首仍在缓存里 */
     private void stopPlayback() {
-        PlaybackSession previous = detachSession();
+        LegacySession previous = detachSession();
         model.stop();
         repeatCheckBox.setSelected(false);
         renderProgress();
@@ -642,7 +658,7 @@ public class MusicControlPanel extends JPanel {
      */
     private void switchTrack(boolean forward) {
         if (model.getTrackCount() == 0 || model.getSelectedTrack() == null) return;
-        boolean sessionAlive = model.getState() != AudioStreamRunnable.MusicStatus.Stop;
+        boolean sessionAlive = model.getState() != PlaybackState.Stopped;
         if (forward) {
             model.next();
         } else {
@@ -660,10 +676,10 @@ public class MusicControlPanel extends JPanel {
 
     /** Repeat 只作用于当前曲目，不推进曲库 */
     private void applyRepeat() {
-        PlaybackSession session = currentSession();
+        LegacySession session = currentSession();
         if (session == null) return;
         boolean repeat = repeatCheckBox.isSelected();
-        AudioStreamRunnable engine = session.engine();
+        ClipEngine engine = session.engine();
         virtualMusicThreadService.execute(() -> engine.setRepeat(repeat));
     }
 
@@ -671,7 +687,7 @@ public class MusicControlPanel extends JPanel {
      * 曲目自然播完，收尾一次播放会话。由监视线程调用。
      * 已经被停止或切歌取代的会话直接忽略，界面归取代者管。
      */
-    public void endSession(PlaybackSession session) {
+    public void endSession(LegacySession session) {
         synchronized (engineLock) {
             if (session != currentSession) {
                 Diag.log("会话 " + session.id() + " 请求收尾，但它已不是当前会话，忽略");
@@ -698,13 +714,13 @@ public class MusicControlPanel extends JPanel {
 
         // 曲库变了，缓存里那一首可能已被删掉或换过内容，直接丢掉。
         // 刷新按钮在播放/暂停期间是禁用的，所以这里手上的缓存引擎一定没在播
-        AudioStreamRunnable stale;
+        ClipEngine stale;
         synchronized (engineLock) {
             stale = loadedEngine;
             loadedEngine = null;
             loadedTrack = null;
         }
-        if (stale != null) virtualMusicThreadService.execute(stale::stopMusic);
+        if (stale != null) virtualMusicThreadService.execute(stale::close);
 
         syncingSelection = true;
         try {
@@ -736,9 +752,9 @@ public class MusicControlPanel extends JPanel {
      * 图标、启用态该怎样，全部由这里决定，外部不需要知道按钮长什么样。
      */
     private void refreshControls() {
-        AudioStreamRunnable.MusicStatus state = model.getState();
-        boolean playing = state == AudioStreamRunnable.MusicStatus.Playing;
-        boolean active = playing || state == AudioStreamRunnable.MusicStatus.Pause;
+        PlaybackState state = model.getState();
+        boolean playing = state == PlaybackState.Playing;
+        boolean active = playing || state == PlaybackState.Paused;
         boolean hasSelection = model.getSelectedTrack() != null;
 
         this.playPauseMusicBtn.setIconShape(playing ? pauseIcon : playIcon);
@@ -786,10 +802,11 @@ public class MusicControlPanel extends JPanel {
      * 把播放位置喂给进度显示。由监视线程周期调用。
      * @param session 调用方所属的播放会话
      */
-    public void updateProgress(PlaybackSession session) {
-        AudioStreamRunnable engine = session.engine();
-        long duration = engine.getTotalDuration();
-        long position = engine.getCurrentPosition();
+    public void updateProgress(LegacySession session) {
+        ClipEngine engine = session.engine();
+        Progress progress = engine.progress();
+        long duration = progress.durationMs();
+        long position = progress.positionMs();
         SwingUtilities.invokeLater(() -> {
             if (!isCurrentSession(session)) return;
             model.setDurationMs(duration);
@@ -804,24 +821,24 @@ public class MusicControlPanel extends JPanel {
      * 判断给定会话是否仍是当前会话。
      * 监视线程用它识别自己是否已经被停止或切歌取代。
      */
-    public boolean isCurrentSession(PlaybackSession session) {
+    public boolean isCurrentSession(LegacySession session) {
         synchronized (engineLock) {
             return session != null && session == currentSession;
         }
     }
 
     /** 摘掉当前会话：代号自增，让在途的启动与旧监视线程一并失效 */
-    private PlaybackSession detachSession() {
+    private LegacySession detachSession() {
         synchronized (engineLock) {
             sessionCounter++;
-            PlaybackSession previous = currentSession;
+            LegacySession previous = currentSession;
             currentSession = null;
             monitorRunning = false;
             return previous;
         }
     }
 
-    private PlaybackSession currentSession() {
+    private LegacySession currentSession() {
         synchronized (engineLock) {
             return currentSession;
         }
@@ -855,19 +872,20 @@ public class MusicControlPanel extends JPanel {
     }
 
     /**
-     * 一次播放会话：一个音频引擎加上它的代号。
-     * 代号不单独流传，判活与失效都通过这个类型进行。
+     * 旧面板路径用的「引擎 + 代号」对，**第 2 步连同面板里的编排一起删掉**。
+     * 真正的播放会话已经搬到顶层 {@link PlaybackSession}；这个壳只是让还没切过去的老路径继续跑，
+     * 名字里的 Legacy 就是提醒：不要往它上面加东西。
      *
      * @author li1345825138
      * @date 10/10/2026
      */
-    public static final class PlaybackSession {
+    public static final class LegacySession {
 
-        private final AudioStreamRunnable engine;
+        private final ClipEngine engine;
 
         private final long id;
 
-        private PlaybackSession(AudioStreamRunnable engine, long id) {
+        private LegacySession(ClipEngine engine, long id) {
             this.engine = engine;
             this.id = id;
         }
@@ -877,7 +895,7 @@ public class MusicControlPanel extends JPanel {
             return engine.isActive();
         }
 
-        private AudioStreamRunnable engine() {
+        private ClipEngine engine() {
             return engine;
         }
 

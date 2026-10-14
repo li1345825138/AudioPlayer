@@ -14,7 +14,7 @@ public class MusicThreadMonitorRunnable implements Runnable {
     private static final long TICK_MS = 200;
 
     // 本次要盯的播放会话
-    private final MusicControlPanel.PlaybackSession session;
+    private final MusicControlPanel.LegacySession session;
 
     // music control panel
     private final MusicControlPanel musicControlPanel;
@@ -24,7 +24,7 @@ public class MusicThreadMonitorRunnable implements Runnable {
      * @param session - 本次播放会话
      * @param musicControlPanel - music control panel
      */
-    public MusicThreadMonitorRunnable(MusicControlPanel.PlaybackSession session,
+    public MusicThreadMonitorRunnable(MusicControlPanel.LegacySession session,
                                       MusicControlPanel musicControlPanel) {
         this.session = session;
         this.musicControlPanel = musicControlPanel;

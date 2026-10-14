@@ -92,7 +92,7 @@
   - `updateProgress(PlaybackSession)` —— 喂入真实播放位置；
   - `endSession(PlaybackSession)` —— 会话收尾（曲目播完或引擎启动超时），已被取代时直接忽略。
   - 计划中的 `setPlaybackState(MusicStatus)` / `setLibraryEnabled(boolean)` / `selectTrack(int)` **没有实现**：状态与启用态由面板内部在状态迁移动点上直接刷新，外部若能任意设状态，反而能造出模型推不出来的组合。`setPauseFlag(boolean)` 按"单一状态真相"的要求删除，未保留。
-- 播放会话用 `PlaybackSession` 类型承载（引擎 + 会话代号）。代号不再作为裸 `long` 在方法间流传，判活与失效都走这个类型；对象同一性即代号相等。
+- 播放会话用 `PlaybackSession` 类型承载（引擎 + 会话代号）。代号不再作为裸 `long` 在方法间流传，判活与失效都走这个类型；对象同一性即代号相等。<br>**2026-10-14 修订**：这条被读了两层。当时实现的是面板里的一个嵌套壳（引擎 + 代号），它只是转发，属于浅模块；真正的**播放会话**已经提升为顶层 `PlaybackSession`（见 docs/adr/2026-10-14-playback-session-seam.md），面板里那个壳改名 `LegacySession` 并在下一步删除。这一条里「不传裸 long 代号、判活用对象同一性」的要求被新模块照单执行。
 - **删除** `getPlayPauseMusicBtn()` / `getStopMusicBtn()` / `getRefreshMusicListBtn()` / `getLoopCheckBox()`。
 - 自绘组件：`progressSlider` 继续用 `JSlider` + 自定义 `BasicSliderUI` 子类（保留现有的拖动 / 定位逻辑），track、fill、thumb 改为按 `Theme` 绘制；曲库列表通过 `DefaultListCellRenderer` 子类自绘条目与选中态；`JScrollPane` 换成细自绘滚动条；主控制行的图标按钮用自绘 `JButton` 子类（`paintComponent` + `Path2D` 图标 + hover / pressed / disabled 三态）；Repeat 用自绘 `JCheckBox` 子类。
 
@@ -118,7 +118,7 @@
 - **零第三方依赖**：图标用 `Path2D` 自绘 Material 风格路径，不引入 FlatLaf / 图标库。
 - **布局**：保留 `setLayout(null)` + 绝对定位，窗口放大、`setResizable(false)`、屏幕居中（见 ADR：保留 null 绝对布局）。面板设计尺寸 `760×380`，窗口大小由 `pack()` 按内容区加平台边框派生——本机实测内容区 760×380、含边框窗口 770×410，即原目标的"约 760×420"。
 - **背景**：面板 `paintComponent` 画浅灰→淡紫线性渐变；**不做模糊**（Swing 无 `backdrop-filter`）。
-- **状态词汇复用**：不新造 `PlaybackState` 枚举，复用已有的 `AudioStreamRunnable.MusicStatus {Playing, Pause, Stop}`。
+- **状态词汇复用（2026-10-14 修订）**：播放状态的类型从音频引擎搬到领域侧，命名 `PlaybackState {Stopped, Paused, Playing}`（取值与 `CONTEXT.md` 的术语一致，原先的 `Stop` / `Pause` 是枚举名与术语表对不上）。本行原先写的「不新造 `PlaybackState` 枚举，复用 `AudioStreamRunnable.MusicStatus`」作废——**领域类型不该由音频引擎拥有**，那样连唯一被测的模型模块都要反过来 import 音频实现（见 docs/adr/2026-10-14-playback-session-seam.md）。
 - **单一状态真相**：`PlaybackModel` 持有的状态取代面板里的 `isPause` 布尔值；`isPause` 与 `setPauseFlag` 不再作为独立字段存在。
 - **消除自旋忙等**：播放启动路径上的 `while (!this.musicRunnable.isPlaying());` 换成显式等待，不再空转占核。
 - **键盘**：只保留空格播放 / 暂停；不新增 ←/→/S 快捷键。
@@ -140,7 +140,7 @@
 
 **什么叫好测试**：只断言 `PlaybackModel` 的**外部行为**——给定曲库与一串操作，观察选中索引、播放状态、进度值这些对外可见的结果。不断言它内部用了哪个集合、不测 Swing 组件、不测绘制像素、不测音频输出。
 
-> 2026-10-14 追加了一条例外：进度条局部重绘的**逐像素差分自检**（`test/PaintDifferentialTest.java`）。它测的正是绘制像素，因为那条规则一旦改错就会复发拖尾，而拖尾只能靠看像素发现。理由见文末「性能优化」。
+> 2026-10-14 追加了两条例外：进度条局部重绘的**逐像素差分自检**（`test/PaintDifferentialTest.java`）——它测的正是绘制像素，因为那条规则一旦改错就会复发拖尾，而拖尾只能靠看像素发现；以及**播放会话的时序断言**（`test/PlaybackSessionTest.java`）——引擎坐在接缝后面用内存替身，所以那些原本只能靠真机复现的时序（装载中被取代、同一引擎反复复用、引擎自己停下、出声失败）现在可以断言。理由分别见文末「性能优化」与本 ADR：docs/adr/2026-10-14-playback-session-seam.md。
 
 **要测的模块**：只有 `PlaybackModel` 一个。具体覆盖：
 

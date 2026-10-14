@@ -18,7 +18,7 @@ public class PlaybackModel {
     private int selectedIndex = -1;
 
     /** 当前播放状态 */
-    private AudioStreamRunnable.MusicStatus state = AudioStreamRunnable.MusicStatus.Stop;
+    private PlaybackState state = PlaybackState.Stopped;
 
     /** 当前播放位置（毫秒） */
     private long positionMs;
@@ -36,7 +36,7 @@ public class PlaybackModel {
     public void setLibrary(List<String> names) {
         this.library = new ArrayList<>(names);
         this.selectedIndex = -1;
-        this.state = AudioStreamRunnable.MusicStatus.Stop;
+        this.state = PlaybackState.Stopped;
         this.positionMs = 0;
         this.durationMs = 0;
         this.seeking = false;
@@ -66,7 +66,7 @@ public class PlaybackModel {
     public void selectTrack(int index) {
         if (index < 0 || index >= library.size()) return;
         this.selectedIndex = index;
-        this.state = AudioStreamRunnable.MusicStatus.Stop;
+        this.state = PlaybackState.Stopped;
         this.positionMs = 0;
         this.durationMs = 0;
         this.seeking = false;
@@ -96,7 +96,7 @@ public class PlaybackModel {
         this.seeking = false;
     }
 
-    public AudioStreamRunnable.MusicStatus getState() {
+    public PlaybackState getState() {
         return state;
     }
 
@@ -106,19 +106,19 @@ public class PlaybackModel {
      */
     public boolean play() {
         if (getSelectedTrack() == null) return false;
-        this.state = AudioStreamRunnable.MusicStatus.Playing;
+        this.state = PlaybackState.Playing;
         return true;
     }
 
     /** 暂停播放，非播放态下无效果。暂停保留进度，停止不保留。 */
     public void pause() {
-        if (state != AudioStreamRunnable.MusicStatus.Playing) return;
-        this.state = AudioStreamRunnable.MusicStatus.Pause;
+        if (state != PlaybackState.Playing) return;
+        this.state = PlaybackState.Paused;
     }
 
     /** 停止播放并释放音频流，进度归零。 */
     public void stop() {
-        this.state = AudioStreamRunnable.MusicStatus.Stop;
+        this.state = PlaybackState.Stopped;
         this.positionMs = 0;
         this.seeking = false;
     }
@@ -127,7 +127,7 @@ public class PlaybackModel {
      * 一曲播放到末尾。回到停止态并归零进度，**不切歌**。
      */
     public void onTrackEnded() {
-        this.state = AudioStreamRunnable.MusicStatus.Stop;
+        this.state = PlaybackState.Stopped;
         this.positionMs = 0;
         this.seeking = false;
     }

@@ -1,0 +1,336 @@
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * 播放会话：从按下播放（或在播放中切歌）开始，到被停止、被切歌取代或曲目播完为止的那一段过程。
+ *
+ * 它是「一次播放」的唯一 owner —— 播放状态、引擎的存活、进度轮询，以及手上留着的那一首，
+ * 全都在这里。调用方只需要说「播这一首」「暂停」「停止」，然后听 {@link Observer} 的通知去画界面；
+ * 不必再背「先回零后出声」「装载途中被取代要关掉自己开的那条」「同一首别重新读盘」这些时序。
+ *
+ * 引擎从哪来由 {@link AudioEngineFactory} 决定：生产是 Clip 适配器，测试是内存替身。
+ * 真正会坏的那几条规则（装载是异步的、引擎可能自己停、出声会失败）因此可以断言。
+ *
+ * @author li1345825138
+ * @date 10/14/2026
+ */
+public final class PlaybackSession {
+
+    /**
+     * 会话对外的通知。
+     *
+     * **回调所在的线程不固定**：状态变化通常发生在调用方自己的线程上（界面按下按钮那一下），
+     * 进度与"引擎自己停了"则发生在会话的工作线程上。所以界面侧实现它时必须自己切回 EDT。
+     */
+    public interface Observer {
+
+        /** 播放状态变了 */
+        void stateChanged(PlaybackState state);
+
+        /** 进度变了。停止与播完也会报一次，位置归零 */
+        void progressChanged(Progress progress);
+    }
+
+    /** 进度刷新间隔。200ms 足够让进度条看起来是连续的 */
+    private static final long TICK_MS = 200;
+
+    private final AudioEngineFactory engines;
+
+    private final Observer observer;
+
+    /**
+     * 引擎命令的执行者：**单线程**。
+     * 顺序是有意义的——"先播后停"不能被倒过来执行，否则界面已经显示停止、声音却响着。
+     * 每次一个新线程的池给不了这个保证。顺带它也保证同一时刻只有一次装载在跑，
+     * 不会出现两份 PCM 同时占着堆。
+     */
+    private final ExecutorService commands =
+            Executors.newSingleThreadExecutor(Thread.ofVirtual().name("audioplayer-commands").factory());
+
+    private final Object lock = new Object();
+
+    private PlaybackState state = PlaybackState.Stopped;
+
+    /** 手上留着的那一首。单槽缓存就藏在这里，不是接口的一部分 */
+    private AudioEngine engine;
+
+    private String engineTrack;
+
+    private boolean repeat;
+
+    /** 最近一次读到的总时长。收尾时用它，免得绕开命令线程去动音频线 */
+    private long knownDurationMs;
+
+    /**
+     * 当前这一代。每次动作换一个新对象——判活用对象同一性，
+     * 不让一个裸 long 在方法之间流传（见规格的 Implementation Decisions）。
+     */
+    private Object generation = new Object();
+
+    public PlaybackSession(AudioEngineFactory engines, Observer observer) {
+        this.engines = engines;
+        this.observer = observer;
+    }
+
+    public PlaybackState state() {
+        synchronized (lock) {
+            return state;
+        }
+    }
+
+    /** Repeat 是否生效。它只在播放中有效，离开播放中会自动取消 */
+    public boolean repeat() {
+        synchronized (lock) {
+            return repeat;
+        }
+    }
+
+    /**
+     * 播放一首曲目。
+     * 暂停中且还是同一首，就地续播；否则从头出声；换了曲目先把旧的那一首放掉。
+     * 已经在手上的同一首不会重新读盘。
+     * @param trackPath 曲目文件路径
+     */
+    public void play(String trackPath) {
+        Object ticket;
+        AudioEngine reusable;
+        AudioEngine doomed = null;
+        boolean resume;
+        synchronized (lock) {
+            ticket = new Object();
+            generation = ticket;
+            reusable = trackPath.equals(engineTrack) && engine != null && engine.isUsable() ? engine : null;
+            if (reusable == null && engine != null) {
+                doomed = engine;
+                engine = null;
+                engineTrack = null;
+            }
+            // 停止≠暂停：从停止态起播要回零，从暂停态续播不能回零
+            resume = reusable != null && state == PlaybackState.Paused;
+            repeat = false;
+            state = PlaybackState.Playing;
+        }
+        if (doomed != null) {
+            AudioEngine stale = doomed;
+            commands.execute(stale::close);
+        }
+        // 立刻算作在播：装载慢不是失败，界面不该先显示一会儿停止再跳成播放
+        observer.stateChanged(PlaybackState.Playing);
+
+        if (reusable != null) {
+            AudioEngine playing = reusable;
+            commands.execute(() -> {
+                try {
+                    if (resume) {
+                        playing.play();
+                    } else {
+                        playing.rewind();
+                        playing.play();
+                    }
+                } catch (Throwable t) {
+                    playbackFailed(ticket, t);
+                    return;
+                }
+                startTicking(ticket);
+            });
+            return;
+        }
+        commands.execute(() -> load(trackPath, ticket));
+    }
+
+    /** 播放与暂停之间切换。按钮用；调用方不必自己判断当前是什么状态 */
+    public void togglePlayPause(String trackPath) {
+        if (state() == PlaybackState.Playing) {
+            pause();
+        } else {
+            play(trackPath);
+        }
+    }
+
+    /** 暂停，保留播放位置。Repeat 只在播放中有效，这里一并取消 */
+    public void pause() {
+        AudioEngine current;
+        synchronized (lock) {
+            if (state != PlaybackState.Playing) return;
+            state = PlaybackState.Paused;
+            repeat = false;
+            current = engine;
+        }
+        observer.stateChanged(PlaybackState.Paused);
+        // 还在装载：装载完成时看到状态不是"播放中"，就不会出声
+        if (current == null) return;
+        commands.execute(() -> {
+            // 界面上的勾已经取消，引擎也要跟着取消，否则界面显示未勾选、引擎还在单曲循环
+            current.setRepeat(false);
+            current.pause();
+        });
+    }
+
+    /** 停止并把进度归零。音频线留着不关——这一首还在手上，再播不必重新读盘 */
+    public void stop() {
+        AudioEngine current;
+        long duration;
+        synchronized (lock) {
+            generation = new Object();
+            state = PlaybackState.Stopped;
+            repeat = false;
+            current = engine;
+            duration = knownDurationMs;
+        }
+        if (current != null) commands.execute(current::rewind);
+        notifyStopped(duration);
+    }
+
+    /**
+     * 跳到指定位置
+     * @param positionMs 目标位置（毫秒）
+     */
+    public void seek(long positionMs) {
+        AudioEngine current;
+        synchronized (lock) {
+            current = engine;
+        }
+        if (current != null) commands.execute(() -> current.seek(positionMs));
+    }
+
+    /** 单曲循环。只在播放中生效 */
+    public void setRepeat(boolean repeat) {
+        AudioEngine current;
+        synchronized (lock) {
+            this.repeat = repeat;
+            current = engine;
+        }
+        if (current != null) commands.execute(() -> current.setRepeat(repeat));
+    }
+
+    /** 读盘装载一首。耗时以秒计，所以整段都在命令线程上 */
+    private void load(String trackPath, Object ticket) {
+        AudioEngine created;
+        try {
+            created = engines.create(trackPath, this::onEngineStopped);
+        } catch (Throwable t) {
+            Diag.log("装载失败 " + trackPath, t);
+            abandon(ticket);
+            return;
+        }
+        boolean superseded;
+        boolean stillWanted;
+        boolean wantRepeat;
+        synchronized (lock) {
+            superseded = ticket != generation;
+            if (!superseded) {
+                engine = created;
+                engineTrack = trackPath;
+                stillWanted = state == PlaybackState.Playing;
+                wantRepeat = repeat;
+            } else {
+                stillWanted = false;
+                wantRepeat = false;
+            }
+        }
+        if (superseded) {
+            // 装载期间已被停止或切歌取代：刚开的那条自己关掉，否则 mixer line 一直泄漏
+            commands.execute(created::close);
+            return;
+        }
+        if (!created.isUsable()) {
+            Diag.log("引擎装载后不可用 " + trackPath);
+            abandon(ticket);
+            return;
+        }
+        // 在命令线程上读一次总时长（与其它引擎操作同一根线程），收尾时就不必再去问引擎
+        long loadedDuration = created.progress().durationMs();
+        synchronized (lock) {
+            knownDurationMs = loadedDuration;
+        }
+        if (!stillWanted) {
+            // 装载途中用户按了暂停或停止：这一首留在手上等下次播，但不要出声
+            Diag.log("装载完成时已不是播放中，不出声：" + trackPath);
+            return;
+        }
+        try {
+            // 新开的一条本来就在起点，不必回零——回零只发生在复用一条已经在手上的引擎时
+            if (wantRepeat) created.setRepeat(true);
+            created.play();
+        } catch (Throwable t) {
+            playbackFailed(ticket, t);
+            return;
+        }
+        startTicking(ticket);
+    }
+
+    /** 引擎自己停下来了：曲目播完，或被外力停掉 */
+    private void onEngineStopped() {
+        long duration;
+        synchronized (lock) {
+            // 我们自己的暂停/停止引起的停止不算，引擎侧已经过滤过一层，这里再确认一次状态
+            if (state != PlaybackState.Playing) return;
+            generation = new Object();
+            state = PlaybackState.Stopped;
+            repeat = false;
+            duration = knownDurationMs;
+        }
+        notifyStopped(duration);
+    }
+
+    /** 出声失败：收尾一次，别把界面留在"播放中" */
+    private void playbackFailed(Object ticket, Throwable t) {
+        Diag.log("出声失败", t);
+        abandon(ticket);
+    }
+
+    /**
+     * 这次播放没能跑起来（装载失败、引擎不可用、出声失败）：收尾一次。
+     * 手上那一条（如果有）**留着不关**：它已经不可用，下次播放会把它换掉并在那时关掉。
+     * 在这里直接 close 有可能撞上适配器里"关流失败就退出进程"的既有行为。
+     */
+    private void abandon(Object ticket) {
+        long duration;
+        synchronized (lock) {
+            if (ticket != generation) return;
+            generation = new Object();
+            state = PlaybackState.Stopped;
+            repeat = false;
+            duration = knownDurationMs;
+        }
+        notifyStopped(duration);
+    }
+
+    private void notifyStopped(long durationMs) {
+        observer.stateChanged(PlaybackState.Stopped);
+        observer.progressChanged(new Progress(0, durationMs));
+    }
+
+    /**
+     * 起一根进度线程。
+     * 不能占用命令线程——那根线程要留着按序执行引擎命令，而这里是要一直睡醒循环的。
+     */
+    private void startTicking(Object ticket) {
+        Thread.ofVirtual().name("audioplayer-progress").start(() -> tick(ticket));
+    }
+
+    /** 进度轮询。会话收尾或换代之后自行退出 */
+    private void tick(Object ticket) {
+        while (true) {
+            AudioEngine current;
+            synchronized (lock) {
+                if (ticket != generation || state == PlaybackState.Stopped || engine == null) return;
+                current = engine;
+            }
+            Progress progress = current.progress();
+            // 读完之后再确认一次：这中间可能已经被停止或换了曲目，
+            // 那就别把换代前的位置报出去（否则界面上会闪一下旧位置）
+            synchronized (lock) {
+                if (ticket != generation || state == PlaybackState.Stopped) return;
+                knownDurationMs = progress.durationMs();
+            }
+            observer.progressChanged(progress);
+            try {
+                Thread.sleep(TICK_MS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+        }
+    }
+}

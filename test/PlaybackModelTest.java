@@ -38,7 +38,7 @@ public class PlaybackModelTest {
         Expect.equal(model.getSelectedIndex(), -1, "空曲库无选中");
         Expect.equal(model.getSelectedTrack(), null, "空曲库选中曲目为 null");
         Expect.isFalse(model.play(), "空曲库不能播放");
-        Expect.equal(model.getState(), AudioStreamRunnable.MusicStatus.Stop, "空曲库状态为 Stop");
+        Expect.equal(model.getState(), PlaybackState.Stopped, "空曲库状态为 Stop");
         model.next();
         model.previous();
         Expect.equal(model.getSelectedIndex(), -1, "空曲库切歌不产生选中");
@@ -52,7 +52,7 @@ public class PlaybackModelTest {
         model.selectTrack(1);
         Expect.equal(model.getSelectedIndex(), 1, "选中索引");
         Expect.equal(model.getSelectedTrack(), "B", "选中曲目名");
-        Expect.equal(model.getState(), AudioStreamRunnable.MusicStatus.Stop, "选中后状态为 Stop");
+        Expect.equal(model.getState(), PlaybackState.Stopped, "选中后状态为 Stop");
         Expect.equal(model.getPositionMs(), 0L, "选中后进度归零");
 
         model.selectTrack(9);
@@ -87,26 +87,26 @@ public class PlaybackModelTest {
         Expect.section("状态迁移");
         PlaybackModel model = newModel();
         Expect.isFalse(model.play(), "未选中曲目不能播放");
-        Expect.equal(model.getState(), AudioStreamRunnable.MusicStatus.Stop, "未选中曲目播放后状态仍为 Stop");
+        Expect.equal(model.getState(), PlaybackState.Stopped, "未选中曲目播放后状态仍为 Stop");
 
         model.selectTrack(0);
         Expect.isTrue(model.play(), "选中后可播放");
-        Expect.equal(model.getState(), AudioStreamRunnable.MusicStatus.Playing, "播放后状态为 Playing");
+        Expect.equal(model.getState(), PlaybackState.Playing, "播放后状态为 Playing");
 
         model.pause();
-        Expect.equal(model.getState(), AudioStreamRunnable.MusicStatus.Pause, "暂停后状态为 Pause");
+        Expect.equal(model.getState(), PlaybackState.Paused, "暂停后状态为 Pause");
 
         Expect.isTrue(model.play(), "暂停后可继续播放");
-        Expect.equal(model.getState(), AudioStreamRunnable.MusicStatus.Playing, "继续播放后状态为 Playing");
+        Expect.equal(model.getState(), PlaybackState.Playing, "继续播放后状态为 Playing");
 
         model.setDurationMs(180_000);
         model.seekTo(60_000);
         model.stop();
-        Expect.equal(model.getState(), AudioStreamRunnable.MusicStatus.Stop, "停止后状态为 Stop");
+        Expect.equal(model.getState(), PlaybackState.Stopped, "停止后状态为 Stop");
         Expect.equal(model.getPositionMs(), 0L, "停止后进度归零");
 
         model.pause();
-        Expect.equal(model.getState(), AudioStreamRunnable.MusicStatus.Stop, "Stop 状态下暂停无效果");
+        Expect.equal(model.getState(), PlaybackState.Stopped, "Stop 状态下暂停无效果");
     }
 
     private static void trackEnded() {
@@ -118,7 +118,7 @@ public class PlaybackModelTest {
         model.tick(120_000);
 
         model.onTrackEnded();
-        Expect.equal(model.getState(), AudioStreamRunnable.MusicStatus.Stop, "曲末回到 Stop");
+        Expect.equal(model.getState(), PlaybackState.Stopped, "曲末回到 Stop");
         Expect.equal(model.getSelectedIndex(), 1, "曲末不切歌");
         Expect.equal(model.getPositionMs(), 0L, "曲末进度归零");
     }
@@ -167,7 +167,7 @@ public class PlaybackModelTest {
         model.setLibrary(List.of("X"));
 
         Expect.equal(model.getSelectedIndex(), -1, "切换曲库后清空选中");
-        Expect.equal(model.getState(), AudioStreamRunnable.MusicStatus.Stop, "切换曲库后回到 Stop");
+        Expect.equal(model.getState(), PlaybackState.Stopped, "切换曲库后回到 Stop");
         Expect.equal(model.getPositionMs(), 0L, "切换曲库后进度归零");
         Expect.equal(model.getDurationMs(), 0L, "切换曲库后总时长归零");
     }

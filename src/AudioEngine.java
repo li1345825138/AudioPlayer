@@ -1,0 +1,47 @@
+/**
+ * 音频引擎：播放会话与音频设备之间的那道接缝。
+ *
+ * 接口刻意只留下会话真正需要的东西。引擎侧那些容易背错的语义——「循环是播放动作不是设置项」、
+ * 「暂停要等音频线停稳」、「关过的引擎不能再出声」——全部留在实现里，不进这里。
+ *
+ * 调用方与实现方共同要守的两条约定：
+ * - 所有方法都不得在 EDT 上做耗时操作；{@link #pause()} 与 {@link #close()} 会等音频线停稳。
+ * - {@link Listener#stopped()} 只在引擎**自己**停下来时报（曲目播完、被外力停）。
+ *   由 {@link #pause()} / {@link #close()} / {@link #rewind()} 引起的停止不算，报不报由实现自己判断。
+ *
+ * @author li1345825138
+ * @date 10/14/2026
+ */
+public interface AudioEngine {
+
+    /** 引擎侧发生的事 */
+    interface Listener {
+
+        /** 曲目播完了，或者被外力停掉了 */
+        void stopped();
+    }
+
+    /** 从当前位置出声。首次播放与暂停后续播是同一个动作 */
+    void play();
+
+    /** 暂停，保留播放位置 */
+    void pause();
+
+    /** 回到起点并停下，但保留已经解好的音频 */
+    void rewind();
+
+    /** 跳到指定位置（毫秒），超出范围由实现钳制 */
+    void seek(long positionMs);
+
+    /** 是否单曲循环 */
+    void setRepeat(boolean repeat);
+
+    /** 当前进度读数 */
+    Progress progress();
+
+    /** 音频线还在、没关过、没失败过。关过的引擎再出声会抛异常，复用之前必须先问这一句 */
+    boolean isUsable();
+
+    /** 释放音频线 */
+    void close();
+}
