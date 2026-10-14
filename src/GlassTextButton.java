@@ -50,6 +50,7 @@ public class GlassTextButton extends JButton {
     protected void paintComponent(Graphics g) {
         Graphics2D g2 = (Graphics2D) g.create();
         Gfx.antialias(g2);
+        Gfx.antialiasText(g2);
 
         Composite previous = Gfx.pushAlpha(g2, isEnabled() ? 1f : theme.disabledAlpha);
 

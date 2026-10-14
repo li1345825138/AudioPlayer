@@ -24,6 +24,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.io.File;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -100,6 +101,17 @@ public class MusicControlPanel extends JPanel {
 
     /** 当前播放会话，null 表示没有活跃的播放会话 */
     private PlaybackSession currentSession;
+
+    /**
+     * 已解码音频的缓存，只有一个槽位：记住当前这一首的引擎。
+     * 同一首停止后再播、播完再播都不再读盘重新解码；轮到别的曲目就把旧的关掉。
+     * 代价是这一首的 PCM 会一直占着堆，直到换曲目或刷新曲库。见
+     * docs/adr/2026-10-14-single-slot-audio-reuse.md
+     */
+    private AudioStreamRunnable loadedEngine;
+
+    /** 缓存里那一首对应的曲目名 */
+    private String loadedTrack;
 
     /** 当前会话是否已经有监视线程在跑。启动失败或启动途中被暂停时会没有，续播时要补上 */
     private boolean monitorRunning;
@@ -208,15 +220,13 @@ public class MusicControlPanel extends JPanel {
                 int index = musicList.locationToIndex(e.getPoint());
                 Rectangle bounds = index < 0 ? null : musicList.getCellBounds(index, index);
                 boolean inside = bounds != null && bounds.contains(e.getPoint());
-                listRenderer.setHoverIndex(inside ? index : -1);
-                musicList.repaint();
+                setHoveredRow(inside ? index : -1);
             }
         });
         this.musicList.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseExited(MouseEvent e) {
-                listRenderer.setHoverIndex(-1);
-                musicList.repaint();
+                setHoveredRow(-1);
             }
         });
 
@@ -235,6 +245,80 @@ public class MusicControlPanel extends JPanel {
             SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
                     "There is no wav music files on songs/ directory", "Warning", JOptionPane.WARNING_MESSAGE));
         }
+    }
+
+    /**
+     * 切换列表的悬停条目，只重绘发生变化的那两行。
+     * 整表重绘会把列表实底连同所有可见条目全部重铺一遍，而鼠标在列表里每移动一个
+     * 像素都会走到这里——悬停没换行时连一次重绘都不该发。
+     */
+    private void setHoveredRow(int index) {
+        int previous = listRenderer.getHoverIndex();
+        if (index == previous) return;
+        listRenderer.setHoverIndex(index);
+
+        Rectangle changed = cellBounds(previous);
+        Rectangle current = cellBounds(index);
+        if (current != null) {
+            changed = changed == null ? current : changed.union(current);
+        }
+        if (changed != null) {
+            musicList.repaint(changed.x, changed.y, changed.width, changed.height);
+        }
+    }
+
+    private Rectangle cellBounds(int row) {
+        return row < 0 ? null : musicList.getCellBounds(row, row);
+    }
+
+    /**
+     * 进度把手画出来时会超出自己布局矩形的像素量。
+     * 三笔账：把手按 hover 直径居中画，比布局矩形最多大一圈；描边有一半落在轮廓外；
+     * 光晕从轮廓再往外扩散 spread 圈，并整体下移 offsetY。
+     * 局部重绘至少要比把手矩形多扩这么多，少一个像素就是一条擦不掉的残影。
+     */
+    static int thumbPaintPadding(Theme theme) {
+        int sizeMismatch = (theme.thumbHoverDiameter - theme.thumbDiameter) / 2;
+        return sizeMismatch
+                + (int) Math.ceil(theme.thumbBorderWidth / 2.0)
+                + theme.thumbGlow.spread()
+                + Math.abs(theme.thumbGlow.offsetY());
+    }
+
+    /**
+     * 局部重绘的区域：当前把手、上一次把手的位置，以及已播放那一段，三者取包围盒，
+     * 再按绘制溢出量外扩。已播放那一段必须算进来——它的渐变是从轨道起点铺到把手中心的，
+     * 长度一变整段颜色都会跟着变，只圈住把手会留下一条颜色错位的残影。
+     */
+    static Rectangle dirtyRegionFor(Rectangle current, Rectangle previous, int padding,
+                                    Rectangle played) {
+        Rectangle region = new Rectangle(current);
+        region.grow(padding, padding);
+        if (previous.width > 0 && previous.height > 0) {
+            Rectangle older = new Rectangle(previous);
+            older.grow(padding, padding);
+            region = region.union(older);
+        }
+        if (played != null && !played.isEmpty()) {
+            region = region.union(played);
+        }
+        return region;
+    }
+
+    /**
+     * 当前把手的布局矩形，也就是上层申请重绘时给的那一块。
+     * 这是全类唯一一处只为验证而开的取值口：基准与自检都要从真实几何出发，
+     * 否则就得在测试里把 SeekBarUI 的轨道内缩算法抄一份，抄错了测试还照样绿。
+     */
+    static Rectangle thumbBoundsOf(JSlider slider) {
+        return slider.getUI() instanceof SeekBarUI seekBar ? seekBar.thumbBounds() : null;
+    }
+
+    /** 进度条一次局部重绘最终会申请的范围。参数是上层前后两次给出的把手矩形 */
+    static Rectangle repaintRegionOf(JSlider slider, Rectangle requested, Rectangle previous) {
+        return slider.getUI() instanceof SeekBarUI seekBar
+                ? seekBar.repaintRegion(requested, previous)
+                : null;
     }
 
     /** 曲目标题行 */
@@ -400,11 +484,22 @@ public class MusicControlPanel extends JPanel {
 
         long ticket;
         PlaybackSession previous;
+        List<AudioStreamRunnable> doomed;
+        final AudioStreamRunnable reusable;
         synchronized (engineLock) {
             sessionCounter++;
             ticket = sessionCounter;
             previous = currentSession;
             currentSession = null;
+
+            // 命中缓存就复用这一份已经解码好的音频，否则把缓存里那一首放掉
+            reusable = track.equals(loadedTrack) && loadedEngine != null && loadedEngine.isUsable()
+                    ? loadedEngine : null;
+            doomed = new ArrayList<>(2);
+            addDoomed(doomed, previous == null ? null : previous.engine(), reusable);
+            addDoomed(doomed, loadedEngine, reusable);
+            loadedEngine = reusable;
+            loadedTrack = reusable == null ? null : track;
         }
 
         model.play();
@@ -413,41 +508,57 @@ public class MusicControlPanel extends JPanel {
         refreshControls();
 
         virtualMusicThreadService.execute(() -> {
-            Diag.log("会话 " + ticket + " 启动：开始收尾上一个会话 " + (previous == null ? "无" : previous.id()));
-            if (previous != null) previous.engine().stopMusic();
-            Diag.log("会话 " + ticket + " 旧引擎已停");
+            for (AudioStreamRunnable engine : doomed) engine.stopMusic();
 
-            AudioStreamRunnable engine = new AudioStreamRunnable();
-            engine.setMusicProperties(musicPath, track);
-            PlaybackSession session = new PlaybackSession(engine, ticket);
-            Diag.log("会话 " + ticket + " 新引擎已加载：" + track);
+            Diag.log("会话 " + ticket + " 启动：" + (reusable == null ? "开始加载 " : "复用已解码的 ") + track);
+            AudioStreamRunnable engine = reusable;
+            if (engine == null) {
+                engine = new AudioStreamRunnable();
+                engine.setMusicProperties(musicPath, track);
+            }
+            final AudioStreamRunnable playing = engine;
+            PlaybackSession session = new PlaybackSession(playing, ticket);
 
             boolean superseded;
             synchronized (engineLock) {
                 superseded = ticket != sessionCounter;   // 期间已被停止或切歌
                 if (!superseded) {
                     currentSession = session;
-                    // 在锁内提交播放：与停止互斥，杜绝"界面已经停了、声音却放出来"
-                    virtualMusicThreadService.execute(engine);
+                    // 新加载的这一首放进缓存，同一首再播就不必重新解码
+                    loadedEngine = playing;
+                    loadedTrack = track;
+                    // 在锁内提交播放：与停止互斥，杜绝"界面已经停了、声音却放出来"。
+                    // 复用的引擎要先回零再出声，两件事必须在同一个任务里按序发生，
+                    // 又不能占着 engineLock 去动音频线（EDT 会来抢这把锁读会话）。
+                    virtualMusicThreadService.execute(() -> {
+                        playing.rewind();
+                        playing.run();
+                    });
                     Diag.log("会话 " + ticket + " 已提交播放");
                 }
             }
 
             if (superseded) {
-                Diag.log("会话 " + ticket + " 期间已被取代，放弃启动并关闭引擎");
-                // 刚打开的 Clip 得自己关掉，否则 mixer line 一直泄漏
-                virtualMusicThreadService.execute(engine::stopMusic);
+                Diag.log("会话 " + ticket + " 期间已被取代，放弃启动");
+                // 自己刚打开的 Clip 得自己关掉，否则 mixer line 一直泄漏；
+                // 复用的那一个是缓存里的，可能已经被新的会话拿去用，不能碰
+                closeIfNewlyLoaded(playing, reusable);
                 return;
             }
 
             // 只等它出声，不等超时判失败：慢启动不是失败。
-            // 收手的条件只有两个——会话被停止/切歌取代，或用户按了暂停。
+            // 收手的条件只有三个——会话被停止/切歌取代、用户按了暂停，或出声自己失败了。
             long waitStart = System.currentTimeMillis();
-            while (!engine.awaitPlaying(ENGINE_START_POLL_MS)) {
+            while (!playing.awaitPlaying(ENGINE_START_POLL_MS)) {
                 if (!isCurrentSession(session)) {
                     Diag.log("会话 " + ticket + " 等待出声期间被取代，关闭引擎");
-                    // 已被取代，刚打开的 Clip 自己关掉，否则 mixer line 一直泄漏
-                    virtualMusicThreadService.execute(engine::stopMusic);
+                    closeIfNewlyLoaded(playing, reusable);
+                    return;
+                }
+                if (!playing.isUsable()) {
+                    // 出声失败。收尾一次，别在这儿空转，也别让界面一直显示"播放中"却没声音
+                    Diag.log("会话 " + ticket + " 出声失败，收尾");
+                    endSession(session);
                     return;
                 }
                 if (model.getState() == AudioStreamRunnable.MusicStatus.Pause) {
@@ -463,6 +574,21 @@ public class MusicControlPanel extends JPanel {
                 virtualMusicThreadService.execute(new MusicThreadMonitorRunnable(session, this));
             }
         });
+    }
+
+    /** 只关本次启动自己读盘解出来的引擎。复用中的那一个是缓存里的，不归这次启动管 */
+    private void closeIfNewlyLoaded(AudioStreamRunnable engine, AudioStreamRunnable reused) {
+        if (reused == null) virtualMusicThreadService.execute(engine::stopMusic);
+    }
+
+    /**
+     * 收集本次启动要关掉的引擎。
+     * 被取代的旧会话与不再复用的缓存可能指向同一个引擎，这里按引用去重；复用中的那个一律跳过。
+     */
+    private static void addDoomed(List<AudioStreamRunnable> doomed, AudioStreamRunnable engine,
+                                  AudioStreamRunnable reusable) {
+        if (engine == null || engine == reusable || doomed.contains(engine)) return;
+        doomed.add(engine);
     }
 
     /** 暂停播放，保留播放位置 */
@@ -500,14 +626,14 @@ public class MusicControlPanel extends JPanel {
         }
     }
 
-    /** 停止播放并释放音频流，进度归零 */
+    /** 停止播放，进度归零。音频线留着不关，这一首仍在缓存里 */
     private void stopPlayback() {
         PlaybackSession previous = detachSession();
         model.stop();
         repeatCheckBox.setSelected(false);
         renderProgress();
         refreshControls();
-        if (previous != null) virtualMusicThreadService.execute(previous.engine()::stopMusic);
+        if (previous != null) virtualMusicThreadService.execute(previous.engine()::rewind);
     }
 
     /**
@@ -556,7 +682,8 @@ public class MusicControlPanel extends JPanel {
             monitorRunning = false;
             sessionCounter++;
         }
-        virtualMusicThreadService.execute(session.engine()::stopMusic);
+        // 播完不关音频线：这一首留在缓存里，再按播放直接从零出声
+        virtualMusicThreadService.execute(session.engine()::rewind);
         SwingUtilities.invokeLater(() -> {
             model.onTrackEnded();
             repeatCheckBox.setSelected(false);
@@ -568,6 +695,16 @@ public class MusicControlPanel extends JPanel {
     /** 刷新曲库：重新扫描 songs/ 目录 */
     private void refreshMusicList() {
         String[] musicListNames = getMusicList();
+
+        // 曲库变了，缓存里那一首可能已被删掉或换过内容，直接丢掉。
+        // 刷新按钮在播放/暂停期间是禁用的，所以这里手上的缓存引擎一定没在播
+        AudioStreamRunnable stale;
+        synchronized (engineLock) {
+            stale = loadedEngine;
+            loadedEngine = null;
+            loadedTrack = null;
+        }
+        if (stale != null) virtualMusicThreadService.execute(stale::stopMusic);
 
         syncingSelection = true;
         try {
@@ -690,12 +827,14 @@ public class MusicControlPanel extends JPanel {
         }
     }
 
-    /** Format milliseconds to MM:SS */
+    /**
+     * Format milliseconds to MM:SS
+     * 每个 tick 要算两次，手工拼比 String.format 少一次 Formatter 与参数数组的分配
+     */
     private String formatTime(long ms) {
         long seconds = ms / 1000;
-        long minutes = seconds / 60;
-        seconds = seconds % 60;
-        return String.format("%d:%02d", minutes, seconds);
+        long remainder = seconds % 60;
+        return (seconds / 60) + ":" + (remainder < 10 ? "0" : "") + remainder;
     }
 
     @Override
@@ -703,9 +842,10 @@ public class MusicControlPanel extends JPanel {
         Graphics2D g2 = (Graphics2D) g.create();
         Gfx.antialias(g2);
 
-        // 浅灰到淡紫的渐变底，半透明控件靠它才有层次；不做真实模糊
+        // 浅灰到淡紫的渐变底，半透明控件靠它才有层次；不做真实模糊。
+        // 左栏由 listPanel 铺自己的实底，这里跳过它——渐变只有纵向变化，少铺一列像素不影响观感
         g2.setPaint(new GradientPaint(0, 0, theme.gradientTop, 0, getHeight(), theme.gradientBottom));
-        g2.fillRect(0, 0, getWidth(), getHeight());
+        g2.fillRect(LIST_WIDTH, 0, getWidth() - LIST_WIDTH, getHeight());
 
         // 曲库与控制区之间的分隔线
         g2.setColor(theme.border);
@@ -782,21 +922,34 @@ public class MusicControlPanel extends JPanel {
             super.paintComponent(g);
         }
 
+        /** 上一次申请重绘的把手矩形，用来把"旧把手"一起圈进重绘范围 */
+        private final Rectangle lastThumb = new Rectangle();
+
         /**
-         * 把"只重绘把手那一小块"的申请扩成整块重绘。
-         * 拖动时上层按把手矩形（约 19×18）申请重绘，而把手实际画出的描边有一半在它外面、
-         * 光晕还要再往外 4px——超出去的那一圈永远不落在任何一次重绘范围里，擦不掉，
-         * 攒起来就是拖动时那条把手拖尾。滑块本身很小又自带背景，整块重绘最省事。
+         * 把"只重绘把手那一小块"的申请，外扩成盖得住把手画出来的所有像素的范围。
+         *
+         * 拖动时上层按把手矩形（约 18×18）申请重绘，而把手画出的描边有一半在它外面、
+         * 光晕还要再往外扩散、再整体下移——超出去的那一圈不落在任何一次重绘范围里，
+         * 擦不掉，攒起来就是拖动时那条把手拖尾。同时必须带上上一帧把手的位置：
+         * 点击轨道会让把手一次跳很远，只圈新位置就会在原地留下一颗旧把手。
          */
         @Override
         public void repaint(long tm, int x, int y, int width, int height) {
-            boolean partial = width > 0 && height > 0
-                    && (width < getWidth() || height < getHeight());
-            if (partial) {
-                super.repaint(tm, 0, 0, getWidth(), getHeight());
-            } else {
+            if (width <= 0 || height <= 0) return;
+            if (x <= 0 && y <= 0 && width >= getWidth() && height >= getHeight()) {
+                // 整块重绘已经把旧把手一并擦掉，之后只管新位置
+                lastThumb.setBounds(0, 0, 0, 0);
                 super.repaint(tm, x, y, width, height);
+                return;
             }
+            Rectangle requested = new Rectangle(x, y, width, height);
+            Rectangle region = repaintRegionOf(this, requested, lastThumb);
+            if (region == null) {
+                super.repaint(tm, x, y, width, height);
+                return;
+            }
+            lastThumb.setBounds(requested);
+            super.repaint(tm, region.x, region.y, region.width, region.height);
         }
     }
 
@@ -874,6 +1027,32 @@ public class MusicControlPanel extends JPanel {
             return new Dimension(diameter, diameter);
         }
 
+        /** 把手的布局矩形。参见 MusicControlPanel.thumbBoundsOf */
+        Rectangle thumbBounds() {
+            return new Rectangle(thumbRect);
+        }
+
+        /**
+         * 已播放那一段的矩形。
+         * 渐变是从轨道起点铺到把手中心的，长度一变整段颜色都跟着伸缩，
+         * 所以这一段整个都要算进重绘范围，不能只圈把手。
+         */
+        Rectangle fillBounds() {
+            int thumbCenter = thumbRect.x + thumbRect.width / 2;
+            int fillWidth = Math.max(0, Math.min(trackRect.width, thumbCenter - trackRect.x));
+            return new Rectangle(trackRect.x, trackBandY(), fillWidth, theme.trackHeight);
+        }
+
+        /** 一次局部重绘最终申请的范围 */
+        Rectangle repaintRegion(Rectangle requested, Rectangle previous) {
+            return dirtyRegionFor(requested, previous, thumbPaintPadding(theme), fillBounds());
+        }
+
+        /** 轨道底那一条的纵向位置 */
+        private int trackBandY() {
+            return trackRect.y + (trackRect.height - theme.trackHeight) / 2;
+        }
+
         private int visibleThumbDiameter() {
             return slider.isEnabled() && (trackHovered || slider.getValueIsAdjusting())
                     ? theme.thumbHoverDiameter
@@ -885,7 +1064,7 @@ public class MusicControlPanel extends JPanel {
             Graphics2D g2 = (Graphics2D) g.create();
             Gfx.antialias(g2);
 
-            int trackY = trackRect.y + (trackRect.height - theme.trackHeight) / 2;
+            int trackY = trackBandY();
             Shape whole = new RoundRectangle2D.Float(trackRect.x, trackY, trackRect.width, theme.trackHeight,
                     theme.trackHeight, theme.trackHeight);
 
@@ -893,14 +1072,13 @@ public class MusicControlPanel extends JPanel {
             g2.setColor(enabled ? theme.trackBg : theme.disabledTrackBg);
             g2.fill(whole);
 
-            int thumbCenter = thumbRect.x + thumbRect.width / 2;
-            int fillWidth = Math.max(0, Math.min(trackRect.width, thumbCenter - trackRect.x));
-            if (enabled && fillWidth > 0) {
-                Shape fill = new RoundRectangle2D.Float(trackRect.x, trackY, fillWidth, theme.trackHeight,
+            Rectangle played = fillBounds();
+            if (enabled && played.width > 0) {
+                Shape fill = new RoundRectangle2D.Float(played.x, played.y, played.width, played.height,
                         theme.trackHeight, theme.trackHeight);
                 // 渐变铺满已播放那一段，和原型的 .progress-fill 一致；铺满整条轨道会让颜色永远停在紫色端
-                g2.setPaint(new GradientPaint(trackRect.x, trackY, theme.accent,
-                        trackRect.x + fillWidth, trackY, theme.accentEnd));
+                g2.setPaint(new GradientPaint(played.x, played.y, theme.accent,
+                        played.x + played.width, played.y, theme.accentEnd));
                 g2.fill(fill);
             }
 

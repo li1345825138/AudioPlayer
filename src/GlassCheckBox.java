@@ -20,11 +20,30 @@ public class GlassCheckBox extends JCheckBox {
 
     private static final int GAP = 6;
 
+    /** 对勾占方框内的比例，取自原型的视觉比例 */
+    private static final double CHECK_RATIO = 0.62;
+
     private final Theme theme;
+
+    /** 选中态的对勾。尺寸只由 token 决定，构造期算一次，不必每帧重建路径 */
+    private final Shape checkShape;
+
+    private final double checkSize;
+
+    /** 两种描边同样只由 token 决定，构造期各建一次 */
+    private final BasicStroke borderStroke;
+
+    private final BasicStroke checkStroke;
 
     public GlassCheckBox(Theme theme, String text) {
         super(text);
         this.theme = theme;
+        // 与 paintComponent 里同一个算式：去掉描边后剩下的方框内高
+        this.checkSize = (theme.checkboxSize - Math.round(theme.checkboxBorderWidth)) * CHECK_RATIO;
+        this.checkShape = Icons.check(this.checkSize);
+        this.borderStroke = new BasicStroke(theme.checkboxBorderWidth);
+        this.checkStroke = new BasicStroke(theme.checkStrokeWidth,
+                BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
         setFont(theme.fontLabel);
         setContentAreaFilled(false);
         setBorderPainted(false);
@@ -46,6 +65,7 @@ public class GlassCheckBox extends JCheckBox {
     protected void paintComponent(Graphics g) {
         Graphics2D g2 = (Graphics2D) g.create();
         Gfx.antialias(g2);
+        Gfx.antialiasText(g2);
 
         Composite previous = Gfx.pushAlpha(g2, isEnabled() ? 1f : theme.disabledAlpha);
 
@@ -60,15 +80,13 @@ public class GlassCheckBox extends JCheckBox {
         if (isSelected()) {
             g2.setColor(theme.accent);
             g2.fill(frame);
-            double checkSize = body * 0.62;
-            Shape check = Icons.check(checkSize);
             g2.translate(inset + (body - checkSize) / 2, boxY + inset + (body - checkSize) / 2);
             g2.setColor(theme.primaryText);
-            g2.setStroke(new BasicStroke(theme.checkStrokeWidth, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g2.draw(check);
+            g2.setStroke(checkStroke);
+            g2.draw(checkShape);
         } else {
             g2.setColor(getModel().isRollover() ? theme.accent : theme.border);
-            g2.setStroke(new BasicStroke(theme.checkboxBorderWidth));
+            g2.setStroke(borderStroke);
             g2.draw(frame);
         }
 

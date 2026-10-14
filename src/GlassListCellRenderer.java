@@ -1,6 +1,7 @@
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JList;
 import java.awt.Component;
+import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
@@ -44,6 +45,11 @@ public class GlassListCellRenderer extends DefaultListCellRenderer {
         this.hoverIndex = hoverIndex;
     }
 
+    /** 面板靠它算出"上一条悬停的条目"，好只重绘变化的那两行 */
+    public int getHoverIndex() {
+        return hoverIndex;
+    }
+
     @Override
     public Component getListCellRendererComponent(JList<?> list, Object value, int index,
                                                   boolean isSelected, boolean cellHasFocus) {
@@ -62,6 +68,7 @@ public class GlassListCellRenderer extends DefaultListCellRenderer {
     protected void paintComponent(Graphics g) {
         Graphics2D g2 = (Graphics2D) g.create();
         Gfx.antialias(g2);
+        Gfx.antialiasText(g2);
 
         int width = getWidth() - INSET * 2;
         int height = getHeight() - INSET * 2;
@@ -88,8 +95,8 @@ public class GlassListCellRenderer extends DefaultListCellRenderer {
 
         Rectangle clip = g2.getClipBounds();
         g2.clipRect(INSET + TEXT_INSET, 0, Math.max(0, width - TEXT_INSET * 2), getHeight());
-        int baseline = (getHeight() + g2.getFontMetrics().getAscent()
-                - g2.getFontMetrics().getDescent()) / 2;
+        FontMetrics metrics = g2.getFontMetrics();
+        int baseline = (getHeight() + metrics.getAscent() - metrics.getDescent()) / 2;
         g2.drawString(getText(), INSET + TEXT_INSET, baseline);
         if (clip != null) g2.setClip(clip);
 

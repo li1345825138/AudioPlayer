@@ -62,10 +62,12 @@ if [ "$RUN_TESTS" -eq 1 ]; then
     echo "==> 编译并运行断言测试"
     mkdir -p "$TEST_OUT_DIR"
     javac -encoding UTF-8 -cp "$OUT_DIR" -d "$TEST_OUT_DIR" "$TEST_DIR"/*.java
-    if ! java -cp "${OUT_DIR}${PATH_SEP}${TEST_OUT_DIR}" PlaybackModelTest; then
-        echo "断言失败，中止打包。中间产物留在 $OUT_DIR/ 与 $TEST_OUT_DIR/ 便于排查。" >&2
-        exit 1
-    fi
+    for suite in PlaybackModelTest PaintDifferentialTest; do
+        if ! java -cp "${OUT_DIR}${PATH_SEP}${TEST_OUT_DIR}" "$suite"; then
+            echo "断言失败，中止打包。中间产物留在 $OUT_DIR/ 与 $TEST_OUT_DIR/ 便于排查。" >&2
+            exit 1
+        fi
+    done
 else
     echo "==> 跳过断言测试（--no-test）"
 fi
@@ -111,3 +113,5 @@ echo "提示：预览图已随中间产物一起清掉，需要时按下面三�
 echo "      javac -encoding UTF-8 -d out src/*.java"
 echo "      javac -encoding UTF-8 -cp out -d tools-out tools/*.java"
 echo "      java -cp \"out${PATH_SEP}tools-out\" PreviewRenderer prototype/render"
+echo "提示：PaintDifferentialTest 要建窗口量真实几何，无图形环境的机器上会失败"
+echo "      ./build.sh --no-test 可跳过断言，只编译打包"

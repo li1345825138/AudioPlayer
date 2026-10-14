@@ -20,12 +20,14 @@ ___
 * **Progress bar with time display**: Shows current playback time and total duration (MM:SS format). Drag the slider to seek to any position; the handle appears on hover.
 * **Space key control**: Press Space to play/pause when music is playing or paused.
 * **Glassmorphism UI**: the whole panel is custom-painted from a single theme token object - see `docs/adr/2026-10-10-glassmorphism-theme-only.md` and `prototype/button-style-prototype.html`.
+* 同一首曲目停止后再播（或播完再播）不会重新读盘解码：已经解好的那一首留在一个缓存槽位里，轮到别的曲目才放掉。代价是这一首的音频数据会一直占着内存，见 `docs/adr/2026-10-14-single-slot-audio-reuse.md`。
 
 ## Known Issue
 ___
  * High usage of CPU (fixed)
    * The music monitor function does too much condition.
    * Create redundant new threads, old threads can continue to be reused without the need for new threads.
+   * (2026-10-14 复核) 监视线程与线程池并不是热点：实测每帧那约 40KB 的分配大头是 Swing 画子控件本身，不是本项目的自绘代码。数字与结论见 `docs/specs/2026-10-10-glassmorphism-ui-rebuild.md` 的「性能优化」一节。
 
 ## TODO:
 ___
@@ -39,4 +41,5 @@ ___
  * Modern progress bar UI with gradient track and glow thumb (√)
  * **Glassmorphism UI rebuild following `prototype/button-style-prototype.html` (√)**
  * **Previous / next track switching with wrap-around (√)**
+ * **降低 CPU 与内存开销 (√ 2026-10-14)**: 绘制路径的对象复用、进度条精确重绘范围、列表悬停只重绘变化的两行、同曲音频复用。基准工具 `tools/PaintBench.java`，数字见 spec 的「性能优化」一节
  * More Feature(maybe)...

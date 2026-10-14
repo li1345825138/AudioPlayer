@@ -34,6 +34,9 @@ public class AudioStreamRunnable implements Runnable {
     // 音频流是否已经关闭，用来让关闭动作可重复调用
     private volatile boolean closed;
 
+    // 出声本身失败了。等待方靠它判定"再等也不会有声音"，否则会一直空转下去
+    private volatile boolean failed;
+
     // music file full path
     private String musicFullPath;
 
@@ -151,8 +154,7 @@ public class AudioStreamRunnable implements Runnable {
                 statusLock.notifyAll();
             }
             if (!wasPlaying) return;   // 还没开播，没有正在响的声音要停
-            this.clip.stop();
-            while (this.clip.isRunning());  // wait for complete stop
+            awaitStopped();
         }
     }
 
@@ -166,6 +168,39 @@ public class AudioStreamRunnable implements Runnable {
             this.paused = false;
             playFromCurrentPosition();
         }
+    }
+
+    /**
+     * 回到曲目起点并收起播放状态，但保留已经解码好的音频线。
+     * 与 stopMusic 的区别就是「不关」：同一首歌再播时可以直接从头放，
+     * 不必重新读盘、不必把整段 PCM 再解一遍。代价是这份 PCM 会一直留在堆里。
+     */
+    public synchronized void rewind() {
+        if (this.clip == null || this.closed) return;
+        awaitStopped();
+        this.clip.setFramePosition(0);
+        this.paused = false;
+        this.repeat = false;
+        synchronized (statusLock) {
+            this.status = MusicStatus.Stop;
+            statusLock.notifyAll();
+        }
+    }
+
+    /**
+     * 引擎是否还持有可播放的音频线。
+     * 关过或出声失败过的引擎再 start 会抛异常，而等待「开始出声」的循环看不出这一点，
+     * 会一直空等下去——所以复用之前必须先问这一句。
+     */
+    public boolean isUsable() {
+        return this.clip != null && !this.closed && !this.failed;
+    }
+
+    /** 停稳音频线。stop() 是异步的，回零与关流之前都得先等它真的停下来 */
+    private void awaitStopped() {
+        if (!this.clip.isRunning()) return;
+        this.clip.stop();
+        while (this.clip.isRunning());  // wait for complete stop
     }
 
     /** 从当前位置开始出声。调用方需持有 this 锁。 */
@@ -199,8 +234,7 @@ public class AudioStreamRunnable implements Runnable {
         if (this.closed) return;
         if (this.audioInputStream == null || this.clip == null) return;
         this.closed = true;
-        this.clip.stop();
-        while (this.clip.isRunning());  // wait for complete stop
+        awaitStopped();
         this.clip.close();
         this.audioInputStream.close();
     }
@@ -233,6 +267,8 @@ public class AudioStreamRunnable implements Runnable {
             while (this.status != MusicStatus.Playing) {
                 // 用户在启动期间按了暂停，这不是启动失败，不必空等到超时
                 if (this.paused) return false;
+                // 出声已经报错，再等也不会有声音
+                if (this.failed) return false;
                 long remaining = deadline - System.currentTimeMillis();
                 if (remaining <= 0) return false;
                 try {
@@ -306,8 +342,19 @@ public class AudioStreamRunnable implements Runnable {
 
         // Just for secure check
         if (this.audioInputStream == null || this.clip == null) return;
-        synchronized (this) {
-            playFromCurrentPosition();
+        try {
+            synchronized (this) {
+                playFromCurrentPosition();
+            }
+        } catch (Throwable t) {
+            // 出声失败必须留下痕迹并叫醒等待方。否则异常掀掉本线程、状态还停在 Stop，
+            // 而界面仍显示"播放中"——等它出声的那个循环会永远空转下去。
+            Diag.log("出声失败", t);
+            this.failed = true;
+            synchronized (statusLock) {
+                this.status = MusicStatus.Stop;
+                statusLock.notifyAll();
+            }
         }
     }
 }
