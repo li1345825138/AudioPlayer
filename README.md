@@ -20,7 +20,7 @@ ___
 * **Progress bar with time display**: Shows current playback time and total duration (MM:SS format). Drag the slider to seek to any position; the handle appears on hover.
 * **Space key control**: Press Space to play/pause when music is playing or paused.
 * **Glassmorphism UI**: the whole panel is custom-painted from a single theme token object - see `docs/adr/2026-10-10-glassmorphism-theme-only.md` and `prototype/button-style-prototype.html`.
-* 同一首曲目停止后再播（或播完再播）不会重新读盘解码：已经解好的那一首留在一个缓存槽位里，轮到别的曲目才放掉。代价是这一首的音频数据会一直占着内存，见 `docs/adr/2026-10-14-single-slot-audio-reuse.md`。
+* 播放是流式的：按帧读 wav、写进输出音频线，常驻内存只有约一秒的读缓冲，与曲目长度无关（32 分钟的大文件也能立刻开播），见 `docs/adr/2026-11-20-streaming-engine-behind-the-seam.md`。同一首停止后再播只回零，不重新打开音频线。
 
 ## Known Issue
 ___

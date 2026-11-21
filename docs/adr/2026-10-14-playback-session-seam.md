@@ -17,3 +17,5 @@
 **过渡态**：本次只到「接缝 + 会话 + 断言」为止，面板还没切过去，所以仓库里暂时并存两套东西：面板里的 `LegacySession` 壳，以及 `ClipEngine` 上的 `playUnlessPaused` / `awaitPlaying` / `isActive` 三个只为旧路径存在的方法。它们都带删除标记，下一步连同面板的旧编排一起删掉。
 
 **2026-10-14 补记（第二步已完成）**：面板已切到会话，上面那批过渡物连同 `MusicThreadMonitorRunnable` 一起删除；播放状态从 `PlaybackModel` 搬走，模型只剩曲库、选中与用于显示的进度；`MusicControlPanel` 从 1112 行降到 859 行。切换时顺带修好三处既有行为（装载途中按暂停现在真的不出声、装载不再并发、刷新曲库由 `forget()` 放掉缓存），逐条记在规格的「架构深化」一节。零视觉变化仍以改动前后逐字节比对 7 张预览图为准。
+
+**2026-11-20 更新**：接缝的生产侧适配器已从 `ClipEngine` 换成流式实现 `StreamingEngine`（见 `2026-11-20-streaming-engine-behind-the-seam.md`）。`AudioEngine`、`PlaybackSession` 与面板均未改动——这条接缝按它当初的设计目的被用了一次。

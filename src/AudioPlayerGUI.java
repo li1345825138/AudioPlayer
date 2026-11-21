@@ -42,7 +42,7 @@ public class AudioPlayerGUI extends JFrame {
      * @param args
      */
     public static void main(String[] args) {
-        // 320MB 的 wav 会被 Clip 整段预加载，堆上限直接决定它能不能开得起来
+        // 播放是流式的：常驻内存只有约一秒的读缓冲，堆上限不再是"能不能开播"的约束
         Diag.log("启动：堆上限 " + Runtime.getRuntime().maxMemory() / 1024 / 1024 + "MB，JDK "
                 + System.getProperty("java.version"));
         Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();

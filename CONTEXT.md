@@ -24,6 +24,14 @@ _Avoid_: 当前歌曲、Current、焦点
 从用户按下播放（或在播放中切歌）开始，到被停止、被切歌取代或曲目播完为止的一段过程。播放状态、播放位置与 Repeat 都属于某一个播放会话。
 _Avoid_: 播放线程、播放任务、播放器、Player
 
+**播放引擎 (Playback Engine)**:
+播放会话之下真正把曲目文件变成声音的模块，坐在 `AudioEngine` 这道接缝后面：负责出声、暂停、回零、跳转、循环与进度读数。界面与播放会话只依赖它的行为，不关心它接的是哪种音频设施。
+_Avoid_: 音频线程、AudioStreamRunnable、Clip
+
+**流式播放 (Streaming Playback)**:
+本项目唯一的播放引擎实现：按帧顺序读 WAV 文件、写进输出音频线，写满即阻塞自然限速。常驻内存与曲目总长无关，只有约一秒的读缓冲。
+_Avoid_: 预加载、整段解码、Clip
+
 **播放状态 (Playback State)**:
 播放器当前所处的三种状态之一：Stopped / Playing / Paused。它是唯一的播放状态真相。
 _Avoid_: isPause 标志、布尔播放标志

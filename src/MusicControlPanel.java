@@ -55,11 +55,12 @@ public class MusicControlPanel extends JPanel {
     private static final String PLACEHOLDER = "<== Select Music From Left Side First";
 
     /**
-     * 生产侧的接缝绑定：装载用 Clip，耗时以秒计，所以由播放会话把它放到命令线程上。
-     * 换成别的引擎（比如将来的流式播法）只改这一处。
+     * 生产侧的接缝绑定：装载是流式的（只解析 WAV 头并开一条输出线），
+     * 仍由播放会话放到命令线程上，免得任何一次打开设备卡住界面。
+     * 换成别的引擎只改这一处。
      */
-    private static final AudioEngineFactory CLIP_ENGINE_FACTORY = (track, listener) -> {
-        ClipEngine engine = new ClipEngine(listener);
+    private static final AudioEngineFactory STREAMING_ENGINE_FACTORY = (track, listener) -> {
+        StreamingEngine engine = new StreamingEngine(listener);
         engine.load(track);
         return engine;
     };
@@ -111,13 +112,13 @@ public class MusicControlPanel extends JPanel {
      * @param musicsPath the root of music files locate path
      */
     public MusicControlPanel(String musicsPath) {
-        this(musicsPath, CLIP_ENGINE_FACTORY);
+        this(musicsPath, STREAMING_ENGINE_FACTORY);
     }
 
     /**
      * 注入引擎来源的构造器。
      * 预览与自检要渲染"播放中"这类状态，而状态现在归播放会话——换成内存替身就不必为了
-     * 画一张图去开真实音频设备。接缝这一头本来就是两个适配器：生产用 Clip，验证用替身。
+     * 画一张图去开真实音频设备。接缝这一头本来就是两个适配器：生产用流式引擎，验证用替身。
      * @param musicsPath 曲库目录
      * @param engines 引擎来源
      */

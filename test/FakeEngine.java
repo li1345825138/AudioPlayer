@@ -7,7 +7,7 @@ import java.util.concurrent.TimeUnit;
 /**
  * 内存里的音频引擎替身，接缝的测试侧适配器。
  *
- * 它替的是那头的 Clip：不碰设备、瞬时、而且可以被测试摆布——
+ * 它替的是那头的流式引擎：不碰设备、瞬时、而且可以被测试摆布——
  * 播放会话里那些真正会坏的规则（装载要几秒、装载途中会被取代、引擎会自己停下来），
  * 靠它才能在无音频设备的机器上断言。
  *
@@ -39,7 +39,7 @@ final class FakeEngine implements AudioEngine {
     public void play() {
         calls.add("play");
         if (failPlay) {
-            // 与 Clip 适配器同一条契约：出声失败之后这条引擎不再可用，调用方不许复用
+            // 与生产适配器同一条契约：出声失败之后这条引擎不再可用，调用方不许复用
             usable = false;
             throw new IllegalStateException("出声失败");
         }

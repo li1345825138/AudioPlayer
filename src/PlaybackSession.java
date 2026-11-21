@@ -8,7 +8,7 @@ import java.util.concurrent.Executors;
  * 全都在这里。调用方只需要说「播这一首」「暂停」「停止」，然后听 {@link Observer} 的通知去画界面；
  * 不必再背「先回零后出声」「装载途中被取代要关掉自己开的那条」「同一首别重新读盘」这些时序。
  *
- * 引擎从哪来由 {@link AudioEngineFactory} 决定：生产是 Clip 适配器，测试是内存替身。
+ * 引擎从哪来由 {@link AudioEngineFactory} 决定：生产是流式适配器，测试是内存替身。
  * 真正会坏的那几条规则（装载是异步的、引擎可能自己停、出声会失败）因此可以断言。
  *
  * @author li1345825138
@@ -217,7 +217,7 @@ public final class PlaybackSession {
         if (current != null) commands.execute(() -> current.setRepeat(repeat));
     }
 
-    /** 读盘装载一首。耗时以秒计，所以整段都在命令线程上 */
+    /** 装载一首（开帧源与音频线）。要碰音频设备，所以整段都在命令线程上 */
     private void load(String trackPath, Object ticket) {
         AudioEngine created;
         try {

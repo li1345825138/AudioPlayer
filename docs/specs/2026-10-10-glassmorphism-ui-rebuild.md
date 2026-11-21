@@ -272,7 +272,7 @@ java -cp out:test-out PlaybackModelTest
 
 把音频引擎放到一道**接缝**后面，让「一次播放」成为真正的模块。
 
-- **接缝**：`AudioEngine`（7 个方法 + 一个「引擎自己停了」的事件）+ `AudioEngineFactory`。生产侧 `ClipEngine`（原来的 `AudioStreamRunnable` 改名并直接实现接口，不留包装层），测试侧 `FakeEngine`（内存替身）。**两个适配器才是真接缝**——只有一个实现时接口只是猜想。
+- **接缝**：`AudioEngine`（7 个方法 + 一个「引擎自己停了」的事件）+ `AudioEngineFactory`。生产侧 `ClipEngine`（原来的 `AudioStreamRunnable` 改名并直接实现接口，不留包装层），测试侧 `FakeEngine`（内存替身）。**两个适配器才是真接缝**——只有一个实现时接口只是猜想。<br>**2026-11-20 更新**：生产侧适配器已换成流式实现 `StreamingEngine`（`WavFrameSource` + `SourceDataLine`），`ClipEngine` 删除，`AudioEngine` / `PlaybackSession` / 面板均未改。见 `docs/adr/2026-11-20-streaming-engine-behind-the-seam.md`。
 - **会话**：顶层 `PlaybackSession` 持有播放状态、引擎存活、进度轮询、单槽缓存，以及「先回零后出声」「装载中被取代要关掉自己开的那条」「同一首别重新读盘」这些时序。对外只有「播这一首 / 播放暂停切换 / 暂停 / 停止 / 定位 / 循环 / 读状态」，外加一个两条通知的观察者。
 - **状态的类型归位**：`PlaybackState {Stopped, Paused, Playing}` 搬到领域侧，引擎不再持有播放状态。
 - **面板退回渲染**：`MusicControlPanel` 只剩「把点击翻译成会话上的动作」与「听通知画界面」，1112 行降到 859 行。
@@ -302,12 +302,12 @@ java -cp out:test-out PlaybackModelTest
 ### Out of Scope（本轮未做）
 
 - 候选 3「进度条几何寄生在面板上」、候选 4「曲库列表状态分住四处」——评审列出的另外两处摩擦，未动。
-- 多首 LRU 音频缓存、流式播放（仍是不做）。
+- ~~多首 LRU 音频缓存、流式播放（仍是不做）。~~ **2026-11-20 更新**：流式播放已单独成篇实现（`StreamingEngine`），多首 LRU 缓存仍不做——流式之后缓存已无解码可省。
 - 引擎里「关流失败就 `System.exit(-1)`」这个既有行为——本轮原样保留。
 
 ### Further Notes
 
 - **为什么为一个只有单个实现的引擎加一层接口**：本地没有音频设备，时序规则必须能脱离设备跑。这是本次唯一一个「引入间接层」的理由，也写在 ADR 里，免得后人只看到一层无谓的抽象。
 - **面板的引擎来源是可注入的**：`MusicControlPanel(String, AudioEngineFactory)` 是包内构造器，预览与自检用它注入替身——渲染「播放中」现在必须真的把会话驱到播放中，不再能靠直接改模型糊过去。
-- **未能验证**：本机无音频设备，`ClipEngine` 仍只经编译与代码审读；播放路径需要宿主 Windows 按验收清单实测（同一首停止→播放不应有加载停顿；播放中按下一首在单曲库下不应重新加载；切到别的曲目再切回来应当重新加载）。
+- **未能验证**：本机无音频设备，生产引擎仍只经编译与代码审读；播放路径需要宿主 Windows 按验收清单实测。<br>**2026-11-20 更新**：验收清单换成 `docs/verification/2026-11-20-streaming-engine.md`（流式引擎的重点变成 seek 不残留旧位置残响、暂停最长等一秒、大文件内存不涨）。
 - 交付物：`MusicThreadMonitorRunnable`（50 行，全部内容是「每 200ms 回调面板一次」）与面板里的 `LegacySession` 浅壳一并删除。
