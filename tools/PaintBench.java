@@ -63,7 +63,7 @@ public class PaintBench {
 
         PlaybackModel model = (PlaybackModel) PanelProbe.field(panel, "model");
         PlaybackSession playback = (PlaybackSession) PanelProbe.field(panel, "playback");
-        javax.swing.JSlider slider = (javax.swing.JSlider) PanelProbe.field(panel, "progressSlider");
+        SeekBar slider = (SeekBar) PanelProbe.field(panel, "progressSlider");
         GlassIconButton playButton = (GlassIconButton) PanelProbe.field(panel, "playPauseMusicBtn");
         GlassListCellRenderer renderer = (GlassListCellRenderer) PanelProbe.field(panel, "listRenderer");
 
@@ -153,17 +153,17 @@ public class PaintBench {
      * = 按该范围把面板连同子控件重画一遍。
      */
     private static void dragBench(MusicControlPanel panel, Graphics2D g2, ThreadMXBean threads,
-                                  javax.swing.JSlider slider) {
+                                  SeekBar slider) {
         slider.setValue(49);
-        java.awt.Rectangle before = MusicControlPanel.thumbBoundsOf(slider);
+        java.awt.Rectangle before = slider.thumbBounds();
         slider.setValue(50);
-        java.awt.Rectangle after = MusicControlPanel.thumbBoundsOf(slider);
+        java.awt.Rectangle after = slider.thumbBounds();
         System.out.println();
         System.out.println("拖动进度条一步：把手从 " + before + " 移到 " + after);
 
         java.awt.Rectangle whole = slider.getBounds();
         // 把手几何是滑块局部坐标，重绘范围也是；落到面板上要挪到滑块自己的位置
-        java.awt.Rectangle precise = MusicControlPanel.repaintRegionOf(slider, after, before);
+        java.awt.Rectangle precise = slider.repaintRegion(after, before);
         precise.translate(slider.getX(), slider.getY());
 
         report(panel, g2, threads, "改动后的精确矩形", precise);

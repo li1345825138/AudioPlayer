@@ -1,5 +1,4 @@
 import javax.swing.JFrame;
-import javax.swing.JSlider;
 import javax.swing.SwingUtilities;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
@@ -56,7 +55,7 @@ public class PaintDifferentialTest {
             frame.pack();
 
             PlaybackModel model = (PlaybackModel) PanelProbe.field(panel, "model");
-            JSlider slider = (JSlider) PanelProbe.field(panel, "progressSlider");
+            SeekBar slider = (SeekBar) PanelProbe.field(panel, "progressSlider");
             PlaybackSession playback = (PlaybackSession) PanelProbe.field(panel, "playback");
             model.selectTrack(0);
             playback.play(TRACKS[0] + ".wav");
@@ -93,19 +92,19 @@ public class PaintDifferentialTest {
      * 校验一次值变化的重绘范围。
      * @param localOnly 是否额外断言范围确实远小于整条轨道（拖动一步应当如此，点击大跳不会）
      */
-    private static void checkStep(MusicControlPanel panel, JSlider slider, int from, int to,
+    private static void checkStep(MusicControlPanel panel, SeekBar slider, int from, int to,
                                   boolean localOnly) {
         String where = from + "% -> " + to + "%";
 
         slider.setValue(from);
-        Rectangle thumbBefore = MusicControlPanel.thumbBoundsOf(slider);
+        Rectangle thumbBefore = slider.thumbBounds();
         BufferedImage before = PanelProbe.render(panel);
 
         slider.setValue(to);
-        Rectangle thumbAfter = MusicControlPanel.thumbBoundsOf(slider);
+        Rectangle thumbAfter = slider.thumbBounds();
         BufferedImage after = PanelProbe.render(panel);
 
-        Rectangle region = MusicControlPanel.repaintRegionOf(slider, thumbAfter, thumbBefore);
+        Rectangle region = slider.repaintRegion(thumbAfter, thumbBefore);
         region.translate(slider.getX(), slider.getY());
 
         Rectangle changed = changedBounds(before, after);
