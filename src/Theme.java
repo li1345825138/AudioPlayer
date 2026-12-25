@@ -1,6 +1,5 @@
 import java.awt.Color;
 import java.awt.Font;
-import java.util.function.Consumer;
 
 /**
  * 主题 token。
@@ -80,123 +79,70 @@ public final class Theme {
     public final Font fontListHeading;
 
     /** Glassmorphism 主题，本项目的固定外观 */
-    public static final Theme GLASSMORPHISM = build(t -> {
-        t.accent = new Color(0x6C63FF);
-        t.accentEnd = new Color(0xA855F7);
-        t.textPrimary = new Color(0x1A1A2E);
-        t.textSecondary = new Color(0x666677);
-        t.textMuted = new Color(0x888899);
-        t.border = new Color(0xE0E0E0);
-        t.listSurface = new Color(0xF8F9FC);
-        t.gradientTop = new Color(0xFAFAFC);
-        t.gradientBottom = new Color(0xF1EEFF);
-        t.buttonBg = new Color(255, 255, 255, 178);
-        t.buttonHoverBg = new Color(255, 255, 255, 235);
-        t.buttonPressedBg = new Color(0, 0, 0, 18);
-        t.buttonBorder = new Color(255, 255, 255, 140);
-        t.buttonHoverBorder = new Color(108, 99, 255, 90);
-        t.primaryText = Color.WHITE;
-        t.primaryHoverFrom = new Color(0x7C73FF);
-        t.primaryHoverTo = new Color(0xB865F7);
-        t.listHoverBg = new Color(0xEEF0F5);
-        t.scrollThumb = new Color(0xC8C8D4);
-        t.scrollThumbHover = new Color(0xA8A8BC);
-        t.trackBg = new Color(224, 224, 224, 128);
-        t.disabledTrackBg = new Color(224, 224, 224, 110);
+    public static final Theme GLASSMORPHISM = new Theme();
 
-        t.iconButtonSize = 36;
-        t.iconButtonLargeSize = 44;
-        t.iconSize = 20;
-        t.iconLargeSize = 24;
-        t.pressedShrink = 2;
-        t.radiusSm = 6;
-        t.radiusMd = 10;
-        t.trackHeight = 4;
-        t.thumbDiameter = 12;
-        t.thumbHoverDiameter = 18;
-        t.thumbBorderWidth = 3;
-        t.scrollBarWidth = 8;
-        t.checkboxSize = 16;
-        t.checkboxRadius = 4;
-        t.marginTop = 20;
-        t.checkboxBorderWidth = 2f;
-        t.checkStrokeWidth = 2f;
+    /**
+     * Glassmorphism 的全部取值。字段都是 final，漏赋一个就编译不过。
+     * 将来真要加第二种风格，再把取值改成从外面传进来，绘制代码不受影响。
+     */
+    private Theme() {
+        this.accent = new Color(0x6C63FF);
+        this.accentEnd = new Color(0xA855F7);
+        this.textPrimary = new Color(0x1A1A2E);
+        this.textSecondary = new Color(0x666677);
+        this.textMuted = new Color(0x888899);
+        this.border = new Color(0xE0E0E0);
+        this.listSurface = new Color(0xF8F9FC);
+        this.gradientTop = new Color(0xFAFAFC);
+        this.gradientBottom = new Color(0xF1EEFF);
+        this.buttonBg = new Color(255, 255, 255, 178);
+        this.buttonHoverBg = new Color(255, 255, 255, 235);
+        this.buttonPressedBg = new Color(0, 0, 0, 18);
+        this.buttonBorder = new Color(255, 255, 255, 140);
+        this.buttonHoverBorder = new Color(108, 99, 255, 90);
+        this.primaryText = Color.WHITE;
+        this.primaryHoverFrom = new Color(0x7C73FF);
+        this.primaryHoverTo = new Color(0xB865F7);
+        this.listHoverBg = new Color(0xEEF0F5);
+        this.scrollThumb = new Color(0xC8C8D4);
+        this.scrollThumbHover = new Color(0xA8A8BC);
+        this.trackBg = new Color(224, 224, 224, 128);
+        this.disabledTrackBg = new Color(224, 224, 224, 110);
+
+        this.iconButtonSize = 36;
+        this.iconButtonLargeSize = 44;
+        this.iconSize = 20;
+        this.iconLargeSize = 24;
+        this.pressedShrink = 2;
+        this.radiusSm = 6;
+        this.radiusMd = 10;
+        this.trackHeight = 4;
+        this.thumbDiameter = 12;
+        this.thumbHoverDiameter = 18;
+        this.thumbBorderWidth = 3;
+        this.scrollBarWidth = 8;
+        this.checkboxSize = 16;
+        this.checkboxRadius = 4;
+        this.marginTop = 20;
+        this.checkboxBorderWidth = 2f;
+        this.checkStrokeWidth = 2f;
 
         // 原型 glassmorphism 没有定义 --btn-primary-shadow，回落到 --btn-shadow: 0 2px 8px rgba(0,0,0,.06)
-        t.buttonShadow = new Shadow(2, 4, Color.BLACK, 0.10f);
+        this.buttonShadow = new Shadow(2, 4, Color.BLACK, 0.10f);
         // --btn-hover-shadow: 0 4px 16px rgba(108,99,255,.15)
-        t.hoverShadow = new Shadow(4, 8, new Color(108, 99, 255), 0.15f);
-        t.thumbGlow = new Shadow(1, 4, new Color(108, 99, 255), 0.35f);
+        this.hoverShadow = new Shadow(4, 8, new Color(108, 99, 255), 0.15f);
+        this.thumbGlow = new Shadow(1, 4, new Color(108, 99, 255), 0.35f);
 
-        t.disabledAlpha = 0.4f;
+        this.disabledAlpha = 0.4f;
 
-        t.fontFamily = Fonts.resolveKaiFamily();
-        Font base = new Font(t.fontFamily, Font.PLAIN, 12);
-        t.fontTitle = base.deriveFont(Font.PLAIN, 14f);
-        t.fontItem = base.deriveFont(Font.PLAIN, 12f);
-        t.fontLabel = base.deriveFont(Font.PLAIN, 11f);
-        t.fontButton = base.deriveFont(Font.PLAIN, 12f);
-        t.fontTime = base.deriveFont(Font.PLAIN, 11f);
-        t.fontListHeading = base.deriveFont(Font.PLAIN, 11f);
-    });
-
-    private Theme(Builder builder) {
-        this.accent = builder.accent;
-        this.accentEnd = builder.accentEnd;
-        this.textPrimary = builder.textPrimary;
-        this.textSecondary = builder.textSecondary;
-        this.textMuted = builder.textMuted;
-        this.border = builder.border;
-        this.listSurface = builder.listSurface;
-        this.gradientTop = builder.gradientTop;
-        this.gradientBottom = builder.gradientBottom;
-        this.buttonBg = builder.buttonBg;
-        this.buttonHoverBg = builder.buttonHoverBg;
-        this.buttonPressedBg = builder.buttonPressedBg;
-        this.buttonBorder = builder.buttonBorder;
-        this.buttonHoverBorder = builder.buttonHoverBorder;
-        this.primaryText = builder.primaryText;
-        this.primaryHoverFrom = builder.primaryHoverFrom;
-        this.primaryHoverTo = builder.primaryHoverTo;
-        this.listHoverBg = builder.listHoverBg;
-        this.scrollThumb = builder.scrollThumb;
-        this.scrollThumbHover = builder.scrollThumbHover;
-        this.trackBg = builder.trackBg;
-        this.disabledTrackBg = builder.disabledTrackBg;
-        this.iconButtonSize = builder.iconButtonSize;
-        this.iconButtonLargeSize = builder.iconButtonLargeSize;
-        this.iconSize = builder.iconSize;
-        this.iconLargeSize = builder.iconLargeSize;
-        this.pressedShrink = builder.pressedShrink;
-        this.radiusSm = builder.radiusSm;
-        this.radiusMd = builder.radiusMd;
-        this.trackHeight = builder.trackHeight;
-        this.thumbDiameter = builder.thumbDiameter;
-        this.thumbHoverDiameter = builder.thumbHoverDiameter;
-        this.thumbBorderWidth = builder.thumbBorderWidth;
-        this.scrollBarWidth = builder.scrollBarWidth;
-        this.checkboxSize = builder.checkboxSize;
-        this.checkboxRadius = builder.checkboxRadius;
-        this.marginTop = builder.marginTop;
-        this.checkboxBorderWidth = builder.checkboxBorderWidth;
-        this.checkStrokeWidth = builder.checkStrokeWidth;
-        this.buttonShadow = builder.buttonShadow;
-        this.hoverShadow = builder.hoverShadow;
-        this.thumbGlow = builder.thumbGlow;
-        this.disabledAlpha = builder.disabledAlpha;
-        this.fontFamily = builder.fontFamily;
-        this.fontTitle = builder.fontTitle;
-        this.fontItem = builder.fontItem;
-        this.fontLabel = builder.fontLabel;
-        this.fontButton = builder.fontButton;
-        this.fontTime = builder.fontTime;
-        this.fontListHeading = builder.fontListHeading;
-    }
-
-    private static Theme build(Consumer<Builder> customizer) {
-        Builder builder = new Builder();
-        customizer.accept(builder);
-        return new Theme(builder);
+        this.fontFamily = Fonts.resolveKaiFamily();
+        Font base = new Font(this.fontFamily, Font.PLAIN, 12);
+        this.fontTitle = base.deriveFont(Font.PLAIN, 14f);
+        this.fontItem = base.deriveFont(Font.PLAIN, 12f);
+        this.fontLabel = base.deriveFont(Font.PLAIN, 11f);
+        this.fontButton = base.deriveFont(Font.PLAIN, 12f);
+        this.fontTime = base.deriveFont(Font.PLAIN, 11f);
+        this.fontListHeading = base.deriveFont(Font.PLAIN, 11f);
     }
 
     /**
@@ -204,59 +150,5 @@ public final class Theme {
      * 偏移、扩散、颜色、透明度总是结伴出现，合成一个值对象，免得四处成组传参。
      */
     public record Shadow(int offsetY, int spread, Color color, float alpha) {
-    }
-
-    /** token 的收集器。字段直接赋值，只在 build 内部使用。 */
-    private static final class Builder {
-        private Color accent;
-        private Color accentEnd;
-        private Color textPrimary;
-        private Color textSecondary;
-        private Color textMuted;
-        private Color border;
-        private Color listSurface;
-        private Color gradientTop;
-        private Color gradientBottom;
-        private Color buttonBg;
-        private Color buttonHoverBg;
-        private Color buttonPressedBg;
-        private Color buttonBorder;
-        private Color buttonHoverBorder;
-        private Color primaryText;
-        private Color primaryHoverFrom;
-        private Color primaryHoverTo;
-        private Color listHoverBg;
-        private Color scrollThumb;
-        private Color scrollThumbHover;
-        private Color trackBg;
-        private Color disabledTrackBg;
-        private int iconButtonSize;
-        private int iconButtonLargeSize;
-        private int iconSize;
-        private int iconLargeSize;
-        private int pressedShrink;
-        private int radiusSm;
-        private int radiusMd;
-        private int trackHeight;
-        private int thumbDiameter;
-        private int thumbHoverDiameter;
-        private int thumbBorderWidth;
-        private int scrollBarWidth;
-        private int checkboxSize;
-        private int checkboxRadius;
-        private int marginTop;
-        private float checkboxBorderWidth;
-        private float checkStrokeWidth;
-        private Shadow buttonShadow;
-        private Shadow hoverShadow;
-        private Shadow thumbGlow;
-        private float disabledAlpha;
-        private String fontFamily;
-        private Font fontTitle;
-        private Font fontItem;
-        private Font fontLabel;
-        private Font fontButton;
-        private Font fontTime;
-        private Font fontListHeading;
     }
 }
