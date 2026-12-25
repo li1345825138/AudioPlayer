@@ -1,8 +1,6 @@
 import javax.swing.JButton;
 import java.awt.Color;
-import java.awt.Composite;
 import java.awt.Dimension;
-import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Shape;
@@ -24,30 +22,24 @@ public class GlassIconButton extends JButton {
     private final Theme theme;
     private final boolean primary;
     private final int diameter;
+    private final int iconSize;
 
     private Shape icon;
-    private int iconSize;
 
     /**
      * @param theme 主题 token
      * @param icon 图标形状（24x24 栅格缩放而来）
-     * @param iconSize 图标边长
-     * @param primary 是否为主按钮（渐变填充）
+     * @param primary 是否为主按钮（渐变填充，本体与图标都用大号尺寸）
      */
-    public GlassIconButton(Theme theme, Shape icon, int iconSize, boolean primary) {
+    public GlassIconButton(Theme theme, Shape icon, boolean primary) {
         this.theme = theme;
         this.icon = icon;
-        this.iconSize = iconSize;
         this.primary = primary;
         this.diameter = primary ? theme.iconButtonLargeSize : theme.iconButtonSize;
+        this.iconSize = primary ? theme.iconLargeSize : theme.iconSize;
 
         setPreferredSize(new Dimension(diameter + PAD * 2, diameter + PAD * 2));
-        setContentAreaFilled(false);
-        setBorderPainted(false);
-        setFocusPainted(false);
-        setOpaque(false);
-        setRolloverEnabled(true);
-        setFocusable(false);
+        Gfx.stripChrome(this);
     }
 
     /** 换图标，用于播放 / 暂停的图标切换 */
@@ -61,7 +53,7 @@ public class GlassIconButton extends JButton {
         Graphics2D g2 = (Graphics2D) g.create();
         Gfx.antialias(g2);
 
-        Composite previous = Gfx.pushAlpha(g2, isEnabled() ? 1f : theme.disabledAlpha);
+        Gfx.applyEnabledAlpha(g2, theme, isEnabled());
 
         int size = getModel().isPressed() ? diameter - theme.pressedShrink : diameter;
         int offset = PAD + (diameter - size) / 2;
@@ -71,9 +63,7 @@ public class GlassIconButton extends JButton {
         Gfx.softShadow(g2, circle, hovered ? theme.hoverShadow : theme.buttonShadow);
 
         if (primary) {
-            Color from = hovered ? theme.primaryHoverFrom : theme.accent;
-            Color to = hovered ? theme.primaryHoverTo : theme.accentEnd;
-            g2.setPaint(new GradientPaint(offset, offset, from, offset + size, offset + size, to));
+            g2.setPaint(Gfx.primaryGradient(theme, hovered, offset, offset, size, size));
             g2.fill(circle);
         } else {
             g2.setColor(backgroundForState());
@@ -87,7 +77,6 @@ public class GlassIconButton extends JButton {
         g2.setColor(primary ? theme.primaryText : theme.textPrimary);
         g2.fill(icon);
 
-        g2.setComposite(previous);
         g2.dispose();
     }
 
@@ -95,10 +84,5 @@ public class GlassIconButton extends JButton {
         if (getModel().isPressed()) return theme.buttonPressedBg;
         if (getModel().isRollover()) return theme.buttonHoverBg;
         return theme.buttonBg;
-    }
-
-    @Override
-    public boolean isOpaque() {
-        return false;
     }
 }

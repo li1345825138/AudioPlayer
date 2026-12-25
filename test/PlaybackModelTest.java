@@ -106,6 +106,8 @@ public class PlaybackModelTest {
         Expect.equal(model.getPositionMs(), 120_000L, "结束拖动后落到新位置");
         Expect.equal(model.getProgressPercent(), 60, "结束拖动后百分比");
 
+        Expect.equal(model.positionAtPercent(60), 120_000L, "百分比换算回毫秒");
+
         model.tick(10_000);
         Expect.equal(model.getPositionMs(), 10_000L, "非拖动时 tick 更新位置");
 
@@ -117,6 +119,7 @@ public class PlaybackModelTest {
         zeroDuration.selectTrack(0);
         zeroDuration.tick(5_000);
         Expect.equal(zeroDuration.getProgressPercent(), 0, "总时长未知时百分比为 0");
+        Expect.equal(zeroDuration.positionAtPercent(50), 0L, "总时长未知时百分比换算为 0 毫秒");
     }
 
     private static void libraryReset() {

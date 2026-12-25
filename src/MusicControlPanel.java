@@ -1,5 +1,4 @@
 import javax.swing.DefaultListModel;
-import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JOptionPane;
@@ -11,19 +10,20 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicSliderUI;
 import java.awt.BasicStroke;
-import java.awt.Color;
 import java.awt.Dimension;
 import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.Shape;
+import java.awt.event.ActionListener;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.RoundRectangle2D;
 import java.io.File;
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -69,10 +69,8 @@ public class MusicControlPanel extends JPanel {
     // ---- 左侧曲库 ----
     private DefaultListModel<String> defaultModule;
     private JList<String> musicList;
-    private JScrollPane musicListScrollPanel;
     private GlassListCellRenderer listRenderer;
     private JPanel listPanel;
-    private JLabel listHeading;
 
     // ---- 控制区 ----
     private JLabel selectMusicTitle;
@@ -136,20 +134,18 @@ public class MusicControlPanel extends JPanel {
 
     /**
      * Return all wav format music file
-     * @return a string array of all the files that are WAV format
+     * @return names of all the files that are WAV format, empty when there is none
      */
-    private String[] getMusicList() {
+    private List<String> getMusicList() {
         File musicFiles = new File(musicPath);
         if (!musicFiles.exists()) {
             musicFiles.mkdir();
             JOptionPane.showMessageDialog(this, "songs directory is not exists, auto create", "Warning", JOptionPane.WARNING_MESSAGE);
-            return null;
+            return List.of();
         }
         String[] musicNames = musicFiles.list((dir, name) -> name.endsWith(".wav"));
-        if (musicNames == null) return null;
-        for (int i = 0; i < musicNames.length; i++)
-            musicNames[i] = musicNames[i].replace(".wav", "");
-        return musicNames;
+        if (musicNames == null) return List.of();
+        return Arrays.stream(musicNames).map(name -> name.replace(".wav", "")).toList();
     }
 
     /**
@@ -180,12 +176,8 @@ public class MusicControlPanel extends JPanel {
     /** 左侧曲库列表：标题、自绘条目、细滚动条 */
     private void setUpMusicList() {
         this.defaultModule = new DefaultListModel<>();
-        String[] musicListNames = getMusicList();
-        boolean hasMusic = musicListNames != null && musicListNames.length > 0;
-        if (hasMusic) {
-            this.defaultModule.addAll(List.of(musicListNames));
-        }
-        this.model.setLibrary(hasMusic ? List.of(musicListNames) : List.of());
+        List<String> tracks = getMusicList();
+        applyLibrary(tracks);
 
         this.listPanel = new JPanel(null);
         this.listPanel.setOpaque(true);
@@ -193,11 +185,11 @@ public class MusicControlPanel extends JPanel {
         this.listPanel.setBounds(0, 0, LIST_WIDTH, DESIGN_HEIGHT);
         this.add(this.listPanel);
 
-        this.listHeading = new JLabel("MUSIC LIBRARY");
-        this.listHeading.setFont(theme.fontListHeading);
-        this.listHeading.setForeground(theme.textMuted);
-        this.listHeading.setBounds(12, 12, LIST_WIDTH - 24, 14);
-        this.listPanel.add(this.listHeading);
+        JLabel listHeading = new JLabel("MUSIC LIBRARY");
+        listHeading.setFont(theme.fontListHeading);
+        listHeading.setForeground(theme.textMuted);
+        listHeading.setBounds(12, 12, LIST_WIDTH - 24, 14);
+        this.listPanel.add(listHeading);
 
         this.listRenderer = new GlassListCellRenderer(theme);
 
@@ -232,21 +224,29 @@ public class MusicControlPanel extends JPanel {
             }
         });
 
-        this.musicListScrollPanel = new JScrollPane(this.musicList);
-        this.musicListScrollPanel.setBounds(10, 32, LIST_WIDTH - 20, DESIGN_HEIGHT - 42);
-        this.musicListScrollPanel.setBorder(null);
-        this.musicListScrollPanel.setOpaque(false);
-        this.musicListScrollPanel.getViewport().setOpaque(false);
-        this.musicListScrollPanel.getVerticalScrollBar().setUI(new GlassScrollBarUI(theme));
-        this.musicListScrollPanel.getVerticalScrollBar().setUnitIncrement(16);
-        this.musicListScrollPanel.getVerticalScrollBar().setOpaque(false);
-        this.musicListScrollPanel.setFocusable(false);
-        this.listPanel.add(this.musicListScrollPanel);
+        JScrollPane musicListScrollPanel = new JScrollPane(this.musicList);
+        musicListScrollPanel.setBounds(10, 32, LIST_WIDTH - 20, DESIGN_HEIGHT - 42);
+        musicListScrollPanel.setBorder(null);
+        musicListScrollPanel.setOpaque(false);
+        musicListScrollPanel.getViewport().setOpaque(false);
+        musicListScrollPanel.getVerticalScrollBar().setUI(new GlassScrollBarUI(theme));
+        musicListScrollPanel.getVerticalScrollBar().setUnitIncrement(16);
+        musicListScrollPanel.getVerticalScrollBar().setOpaque(false);
+        musicListScrollPanel.setFocusable(false);
+        this.listPanel.add(musicListScrollPanel);
 
-        if (!hasMusic) {
-            SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(this,
-                    "There is no wav music files on songs/ directory", "Warning", JOptionPane.WARNING_MESSAGE));
-        }
+        if (tracks.isEmpty()) SwingUtilities.invokeLater(this::warnNoMusic);
+    }
+
+    /** 把扫描到的曲库同时交给列表与模型，两边的索引必须一一对应 */
+    private void applyLibrary(List<String> tracks) {
+        this.defaultModule.addAll(tracks);
+        this.model.setLibrary(tracks);
+    }
+
+    private void warnNoMusic() {
+        JOptionPane.showMessageDialog(this, "There is no wav music files on songs/ directory",
+                "Warning", JOptionPane.WARNING_MESSAGE);
     }
 
     /**
@@ -343,33 +343,21 @@ public class MusicControlPanel extends JPanel {
         int cursorX = CONTENT_LEFT;
         int gap = 10;
 
-        this.previousMusicBtn = new GlassIconButton(theme, Icons.previous(theme.iconSize), theme.iconSize, false);
-        placeIconButton(this.previousMusicBtn, cursorX, rowTop);
-        this.previousMusicBtn.setToolTipText("Previous");
-        this.previousMusicBtn.addActionListener(e -> switchTrack(false));
-        this.add(this.previousMusicBtn);
+        this.previousMusicBtn = addIconButton(Icons.previous(theme.iconSize), false, cursorX, rowTop,
+                "Previous", e -> switchTrack(false));
         cursorX += theme.iconButtonSize + gap;
 
-        this.playPauseMusicBtn = new GlassIconButton(theme, playIcon, theme.iconLargeSize, true);
-        placeIconButton(this.playPauseMusicBtn, cursorX, rowTop);
-        this.playPauseMusicBtn.setToolTipText("Play (Space)");
         // 三分支（播放中→暂停 / 暂停中→续播 / 停止态→起播）收进了会话，面板不再自己判断
-        this.playPauseMusicBtn.addActionListener(e -> togglePlayPause());
-        this.add(this.playPauseMusicBtn);
+        this.playPauseMusicBtn = addIconButton(playIcon, true, cursorX, rowTop,
+                "Play (Space)", e -> togglePlayPause());
         cursorX += theme.iconButtonLargeSize + gap;
 
-        this.nextMusicBtn = new GlassIconButton(theme, Icons.next(theme.iconSize), theme.iconSize, false);
-        placeIconButton(this.nextMusicBtn, cursorX, rowTop);
-        this.nextMusicBtn.setToolTipText("Next");
-        this.nextMusicBtn.addActionListener(e -> switchTrack(true));
-        this.add(this.nextMusicBtn);
+        this.nextMusicBtn = addIconButton(Icons.next(theme.iconSize), false, cursorX, rowTop,
+                "Next", e -> switchTrack(true));
         cursorX += theme.iconButtonSize + gap;
 
-        this.stopMusicBtn = new GlassIconButton(theme, Icons.stop(theme.iconSize), theme.iconSize, false);
-        placeIconButton(this.stopMusicBtn, cursorX, rowTop);
-        this.stopMusicBtn.setToolTipText("Stop");
-        this.stopMusicBtn.addActionListener(e -> playback.stop());
-        this.add(this.stopMusicBtn);
+        this.stopMusicBtn = addIconButton(Icons.stop(theme.iconSize), false, cursorX, rowTop,
+                "Stop", e -> playback.stop());
         cursorX += theme.iconButtonSize + gap;
 
         this.repeatCheckBox = new GlassCheckBox(theme, "Repeat");
@@ -380,10 +368,16 @@ public class MusicControlPanel extends JPanel {
         this.add(this.repeatCheckBox);
     }
 
-    /** 按钮外框比圆形本体大一圈 PAD，这里按圆形本体左上角的位置摆按钮 */
-    private void placeIconButton(GlassIconButton button, int left, int top) {
+    /** 造一个图标按钮并摆好。按钮外框比圆形本体大一圈 PAD，left / top 给的是圆形本体的左上角 */
+    private GlassIconButton addIconButton(Shape icon, boolean primary, int left, int top,
+                                          String toolTip, ActionListener action) {
+        GlassIconButton button = new GlassIconButton(theme, icon, primary);
         Dimension size = button.getPreferredSize();
         button.setBounds(left - GlassIconButton.PAD, top - GlassIconButton.PAD, size.width, size.height);
+        button.setToolTipText(toolTip);
+        button.addActionListener(action);
+        this.add(button);
+        return button;
     }
 
     /** 刷新曲库按钮 */
@@ -403,14 +397,9 @@ public class MusicControlPanel extends JPanel {
         int gap = 12;
         int trackWidth = CONTENT_WIDTH - (labelWidth + gap) * 2;
 
-        this.currentTimeLabel = new JLabel("0:00");
-        this.currentTimeLabel.setFont(theme.fontTime);
-        this.currentTimeLabel.setForeground(theme.textMuted);
-        this.currentTimeLabel.setHorizontalAlignment(SwingConstants.RIGHT);
-        this.currentTimeLabel.setBounds(CONTENT_LEFT, rowTop + 6, labelWidth, 20);
-        this.add(this.currentTimeLabel);
+        this.currentTimeLabel = addTimeLabel(CONTENT_LEFT, rowTop + 6, labelWidth, SwingConstants.RIGHT);
 
-        this.progressSlider = new SelfClearingSlider(theme, this);
+        this.progressSlider = new SeekBar();
         this.progressSlider.setUI(new SeekBarUI(this.progressSlider, theme));
         this.progressSlider.setBounds(CONTENT_LEFT + labelWidth + gap, rowTop, trackWidth, rowHeight);
         this.progressSlider.setFocusable(false);
@@ -418,8 +407,7 @@ public class MusicControlPanel extends JPanel {
         // 拖动中让时间显示跟着手走，落位由 mouseReleased 交给模型
         this.progressSlider.addChangeListener(e -> {
             if (!model.isSeeking()) return;
-            long total = model.getDurationMs();
-            currentTimeLabel.setText(formatTime(Math.round(progressSlider.getValue() / 100.0 * total)));
+            currentTimeLabel.setText(formatTime(model.positionAtPercent(progressSlider.getValue())));
         });
         this.progressSlider.addMouseListener(new MouseAdapter() {
             @Override
@@ -431,8 +419,7 @@ public class MusicControlPanel extends JPanel {
             @Override
             public void mouseReleased(MouseEvent e) {
                 if (!model.isSeeking()) return;
-                long total = model.getDurationMs();
-                long target = Math.round(progressSlider.getValue() / 100.0 * total);
+                long target = model.positionAtPercent(progressSlider.getValue());
                 model.endSeek(target);
                 playback.seek(target);
                 renderProgress();
@@ -440,12 +427,17 @@ public class MusicControlPanel extends JPanel {
         });
         this.add(this.progressSlider);
 
-        this.totalTimeLabel = new JLabel("0:00");
-        this.totalTimeLabel.setFont(theme.fontTime);
-        this.totalTimeLabel.setForeground(theme.textMuted);
-        this.totalTimeLabel.setHorizontalAlignment(SwingConstants.LEFT);
-        this.totalTimeLabel.setBounds(CONTENT_RIGHT - labelWidth, rowTop + 6, labelWidth, 20);
-        this.add(this.totalTimeLabel);
+        this.totalTimeLabel = addTimeLabel(CONTENT_RIGHT - labelWidth, rowTop + 6, labelWidth, SwingConstants.LEFT);
+    }
+
+    private JLabel addTimeLabel(int left, int top, int width, int alignment) {
+        JLabel label = new JLabel("0:00");
+        label.setFont(theme.fontTime);
+        label.setForeground(theme.textMuted);
+        label.setHorizontalAlignment(alignment);
+        label.setBounds(left, top, width, 20);
+        this.add(label);
+        return label;
     }
 
     /** 空格播放 / 暂停，与重构前一致：只在播放或暂停中生效 */
@@ -475,7 +467,7 @@ public class MusicControlPanel extends JPanel {
      * 正在播放（含暂停）就接着播新曲目，停在停止态就只换选中与标题。
      */
     private void switchTrack(boolean forward) {
-        if (model.getTrackCount() == 0 || model.getSelectedTrack() == null) return;
+        if (model.getSelectedTrack() == null) return;
         boolean playing = playback.state() != PlaybackState.Stopped;
         if (forward) {
             model.next();
@@ -522,7 +514,7 @@ public class MusicControlPanel extends JPanel {
 
     /** 刷新曲库：重新扫描 songs/ 目录 */
     private void refreshMusicList() {
-        String[] musicListNames = getMusicList();
+        List<String> tracks = getMusicList();
 
         // 曲库变了，手上那一首可能已被删掉或换过内容：放掉它，下次播放重新读盘。
         // 刷新按钮在播放/暂停期间是禁用的，所以这时一定是停止态
@@ -536,19 +528,12 @@ public class MusicControlPanel extends JPanel {
             syncingSelection = false;
         }
 
-        boolean hasMusic = musicListNames != null && musicListNames.length > 0;
-        if (hasMusic) {
-            this.defaultModule.addAll(List.of(musicListNames));
-        }
-        model.setLibrary(hasMusic ? List.of(musicListNames) : List.of());
+        applyLibrary(tracks);
         syncTitle();
         renderProgress();
         refreshControls();
 
-        if (!hasMusic) {
-            JOptionPane.showMessageDialog(this, "There is no wav music files on songs/ directory",
-                    "Warning", JOptionPane.WARNING_MESSAGE);
-        }
+        if (tracks.isEmpty()) warnNoMusic();
     }
 
     // ================= 状态呈现 =================
@@ -560,7 +545,7 @@ public class MusicControlPanel extends JPanel {
     private void refreshControls() {
         PlaybackState state = playback.state();
         boolean playing = state == PlaybackState.Playing;
-        boolean active = playing || state == PlaybackState.Paused;
+        boolean active = state != PlaybackState.Stopped;
         boolean hasSelection = model.getSelectedTrack() != null;
 
         this.playPauseMusicBtn.setIconShape(playing ? pauseIcon : playIcon);
@@ -632,38 +617,17 @@ public class MusicControlPanel extends JPanel {
     }
 
     /**
-     * 自清除的滑块。
+     * 自己精算重绘范围的滑块。
      * 非不透明的子组件靠祖先组件在脏区里重画背景来擦掉上一次的像素；只要这个区域算少了，
-     * 拖动时就会留下上一帧的把手（白环 + 光晕）形成拖尾。
-     * 这里让它自己把整块背景铺成和面板同一段渐变，每次重画都自擦，不依赖祖先的重绘范围。
+     * 拖动时就会留下上一帧的把手（白环 + 光晕）形成拖尾，所以范围在 repaint 里外扩。
      *
      * @author li1345825138
      * @date 10/10/2026
      */
-    private static class SelfClearingSlider extends JSlider {
+    private static class SeekBar extends JSlider {
 
-        private final Theme theme;
-
-        private final JComponent gradientSource;
-
-        SelfClearingSlider(Theme theme, JComponent gradientSource) {
+        SeekBar() {
             super(0, 100, 0);
-            this.theme = theme;
-            this.gradientSource = gradientSource;
-            setOpaque(true);
-        }
-
-        @Override
-        protected void paintComponent(Graphics g) {
-            Graphics2D g2 = (Graphics2D) g.create();
-            // 面板的渐变是按面板自身高度铺的，这里要按"我在面板里的位置"错位接上同一段
-            int offsetY = -getY();
-            g2.setPaint(new GradientPaint(0, offsetY, theme.gradientTop,
-                    0, offsetY + gradientSource.getHeight(), theme.gradientBottom));
-            g2.fillRect(0, 0, getWidth(), getHeight());
-            g2.dispose();
-            // 轨道与把手是 SliderUI 在 super.paintComponent 里通过 ui.update() 画的，不能跳过
-            super.paintComponent(g);
         }
 
         /** 上一次申请重绘的把手矩形，用来把"旧把手"一起圈进重绘范围 */
@@ -672,7 +636,7 @@ public class MusicControlPanel extends JPanel {
         /**
          * 把"只重绘把手那一小块"的申请，外扩成盖得住把手画出来的所有像素的范围。
          *
-         * 拖动时上层按把手矩形（约 18×18）申请重绘，而把手画出的描边有一半在它外面、
+         * 拖动时上层按把手矩形申请重绘，而把手画出的描边有一半在它外面、
          * 光晕还要再往外扩散、再整体下移——超出去的那一圈不落在任何一次重绘范围里，
          * 擦不掉，攒起来就是拖动时那条把手拖尾。同时必须带上上一帧把手的位置：
          * 点击轨道会让把手一次跳很远，只圈新位置就会在原地留下一颗旧把手。
@@ -713,8 +677,8 @@ public class MusicControlPanel extends JPanel {
         SeekBarUI(JSlider slider, Theme theme) {
             super(slider);
             this.theme = theme;
+            // 背景由面板铺，滑块只画轨道与把手
             slider.setOpaque(false);
-            slider.setFocusable(false);
         }
 
         @Override
@@ -767,8 +731,8 @@ public class MusicControlPanel extends JPanel {
 
         @Override
         protected Dimension getThumbSize() {
-            int diameter = visibleThumbDiameter();
-            return new Dimension(diameter, diameter);
+            // 布局矩形固定用常态直径；hover 时放大的那一圈只在 paintThumb 里画
+            return new Dimension(theme.thumbDiameter, theme.thumbDiameter);
         }
 
         /** 把手的布局矩形。参见 MusicControlPanel.thumbBoundsOf */
@@ -795,12 +759,6 @@ public class MusicControlPanel extends JPanel {
         /** 轨道底那一条的纵向位置 */
         private int trackBandY() {
             return trackRect.y + (trackRect.height - theme.trackHeight) / 2;
-        }
-
-        private int visibleThumbDiameter() {
-            return slider.isEnabled() && (trackHovered || slider.getValueIsAdjusting())
-                    ? theme.thumbHoverDiameter
-                    : theme.thumbDiameter;
         }
 
         @Override

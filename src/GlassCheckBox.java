@@ -1,7 +1,5 @@
 import javax.swing.JCheckBox;
 import java.awt.BasicStroke;
-import java.awt.Color;
-import java.awt.Composite;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
@@ -45,12 +43,7 @@ public class GlassCheckBox extends JCheckBox {
         this.checkStroke = new BasicStroke(theme.checkStrokeWidth,
                 BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND);
         setFont(theme.fontLabel);
-        setContentAreaFilled(false);
-        setBorderPainted(false);
-        setFocusPainted(false);
-        setOpaque(false);
-        setRolloverEnabled(true);
-        setFocusable(false);
+        Gfx.stripChrome(this);
     }
 
     @Override
@@ -67,7 +60,7 @@ public class GlassCheckBox extends JCheckBox {
         Gfx.antialias(g2);
         Gfx.antialiasText(g2);
 
-        Composite previous = Gfx.pushAlpha(g2, isEnabled() ? 1f : theme.disabledAlpha);
+        Gfx.applyEnabledAlpha(g2, theme, isEnabled());
 
         int box = theme.checkboxSize;
         int border = Math.round(theme.checkboxBorderWidth);
@@ -97,7 +90,6 @@ public class GlassCheckBox extends JCheckBox {
         int textY = (getHeight() - metrics.getHeight()) / 2 + metrics.getAscent();
         g2.drawString(getText(), textX, textY);
 
-        g2.setComposite(previous);
         g2.dispose();
     }
 }

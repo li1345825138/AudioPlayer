@@ -56,7 +56,6 @@ public final class Theme {
     public final int checkboxSize;
     public final int checkboxRadius;
     public final int marginTop;
-    public final int marginSide;
     /** 复选框描边宽度与对勾笔画宽度 */
     public final float checkboxBorderWidth;
     public final float checkStrokeWidth;
@@ -120,7 +119,6 @@ public final class Theme {
         t.checkboxSize = 16;
         t.checkboxRadius = 4;
         t.marginTop = 20;
-        t.marginSide = 30;
         t.checkboxBorderWidth = 2f;
         t.checkStrokeWidth = 2f;
 
@@ -180,7 +178,6 @@ public final class Theme {
         this.checkboxSize = builder.checkboxSize;
         this.checkboxRadius = builder.checkboxRadius;
         this.marginTop = builder.marginTop;
-        this.marginSide = builder.marginSide;
         this.checkboxBorderWidth = builder.checkboxBorderWidth;
         this.checkStrokeWidth = builder.checkStrokeWidth;
         this.buttonShadow = builder.buttonShadow;
@@ -248,7 +245,6 @@ public final class Theme {
         private int checkboxSize;
         private int checkboxRadius;
         private int marginTop;
-        private int marginSide;
         private float checkboxBorderWidth;
         private float checkStrokeWidth;
         private Shadow buttonShadow;

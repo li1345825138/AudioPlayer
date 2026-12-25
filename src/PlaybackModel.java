@@ -34,9 +34,7 @@ public class PlaybackModel {
     public void setLibrary(List<String> names) {
         this.library = new ArrayList<>(names);
         this.selectedIndex = -1;
-        this.positionMs = 0;
-        this.durationMs = 0;
-        this.seeking = false;
+        clearProgress();
     }
 
     public int getTrackCount() {
@@ -63,9 +61,7 @@ public class PlaybackModel {
     public void selectTrack(int index) {
         if (index < 0 || index >= library.size()) return;
         this.selectedIndex = index;
-        this.positionMs = 0;
-        this.durationMs = 0;
-        this.seeking = false;
+        clearProgress();
     }
 
     /**
@@ -85,11 +81,13 @@ public class PlaybackModel {
 
     private void switchTo(int index) {
         if (library.isEmpty() || selectedIndex < 0) return;
-        int size = library.size();
-        this.selectedIndex = ((index % size) + size) % size;
-        this.positionMs = 0;
+        selectTrack(Math.floorMod(index, library.size()));
+    }
+
+    /** 换了曲目或曲库：进度归零，总时长也不再作数 */
+    private void clearProgress() {
+        resetProgress();
         this.durationMs = 0;
-        this.seeking = false;
     }
 
     /** 进度归零。停止与曲目播完都由播放会话通知，模型只管把显示位置收回去 */
@@ -118,6 +116,11 @@ public class PlaybackModel {
     public int getProgressPercent() {
         if (durationMs <= 0) return 0;
         return (int) Math.round(positionMs * 100.0 / durationMs);
+    }
+
+    /** 百分比对应的播放位置（毫秒），{@link #getProgressPercent()} 的反向换算 */
+    public long positionAtPercent(int percent) {
+        return Math.round(percent / 100.0 * durationMs);
     }
 
     /**
@@ -151,8 +154,7 @@ public class PlaybackModel {
      * @param ms 当前播放位置（毫秒）
      */
     public void tick(long ms) {
-        if (seeking) return;
-        this.positionMs = clampToDuration(ms);
+        if (!seeking) seekTo(ms);
     }
 
     private long clampToDuration(long ms) {

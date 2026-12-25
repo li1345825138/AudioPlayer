@@ -25,7 +25,7 @@ public class PlaybackSessionTest {
     /** 等异步动作落地用的上限。这些动作在内存替身上都是毫秒级的，3 秒只是防挂死 */
     private static final long WAIT_MS = 3000;
 
-    private static final long SETTLE_MS = 300;
+    private static final long SETTLE_MS = 500;
 
     public static void main(String[] args) {
         sameTrackIsNotReloaded();
@@ -116,7 +116,7 @@ public class PlaybackSessionTest {
         Expect.equal(engines.count(), 0, "失败时没有引擎留在手上");
 
         int before = recorder.progressCount();
-        sleep(SETTLE_MS + 200);
+        sleep(SETTLE_MS);
         Expect.equal(recorder.progressCount(), before, "失败后不再有进度回调，没有空转的循环");
     }
 
@@ -145,7 +145,7 @@ public class PlaybackSessionTest {
         Expect.equal(recorder.lastProgress(), new Progress(0, 0), "收尾时位置归零");
 
         int before = recorder.progressCount();
-        sleep(SETTLE_MS + 200);
+        sleep(SETTLE_MS);
         Expect.equal(recorder.progressCount(), before, "失败后没有空转的进度回调");
 
         // 坏掉的那一条留在手上但不可用，下一次播放要把它换掉
@@ -169,7 +169,7 @@ public class PlaybackSessionTest {
 
         engines.gate = null;
         gate.countDown();
-        sleep(SETTLE_MS + 200);
+        sleep(SETTLE_MS);
         Expect.equal(engines.at(0).count("play"), 0, "装载完成时已不是播放中，不许出声");
         Expect.equal(session.state(), PlaybackState.Paused, "状态仍是暂停");
 
@@ -205,7 +205,7 @@ public class PlaybackSessionTest {
         PlaybackSession session = new PlaybackSession(engines, recorder);
 
         session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engines.at(0).count("play") == 1), "先播起来");
+        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
 
         session.stop();
         Expect.equal(session.state(), PlaybackState.Stopped, "停止后状态为 Stopped");
@@ -213,7 +213,7 @@ public class PlaybackSessionTest {
         Expect.equal(engines.at(0).count("close"), 0, "停止不关音频线");
 
         int before = recorder.progressCount();
-        sleep(SETTLE_MS + 200);
+        sleep(SETTLE_MS);
         Expect.equal(recorder.progressCount(), before, "停止后进度轮询自行退出");
     }
 
@@ -223,7 +223,7 @@ public class PlaybackSessionTest {
         PlaybackSession session = newSession(engines);
 
         session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engines.at(0).count("play") == 1), "先播起来");
+        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
 
         session.pause();
         Expect.equal(session.state(), PlaybackState.Paused, "暂停后状态为 Paused");
@@ -258,7 +258,7 @@ public class PlaybackSessionTest {
         PlaybackSession session = newSession(engines);
 
         session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engines.at(0).count("play") == 1), "先播起来");
+        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
 
         session.setRepeat(true);
         Expect.isTrue(session.repeat(), "播放中可以开 Repeat");
@@ -275,7 +275,7 @@ public class PlaybackSessionTest {
         PlaybackSession session = newSession(engines);
 
         session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engines.at(0).count("play") == 1), "先播起来");
+        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
 
         // 曲库变了：同一个路径上的文件可能已经被换掉，缓存里的音频不再作数
         session.forget();

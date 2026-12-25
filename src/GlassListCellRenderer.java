@@ -4,21 +4,17 @@ import java.awt.Component;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.Rectangle;
 import java.awt.Shape;
 import java.awt.geom.RoundRectangle2D;
 
 /**
  * 曲库列表条目渲染器。
- * 选中态是主题渐变填充的白字胶囊，悬停态是浅灰底，其余为普通文字。
+ * 选中态是主题色填充的白字胶囊，悬停态是浅灰底，其余为普通文字。
  *
  * @author li1345825138
  * @date 10/10/2026
  */
 public class GlassListCellRenderer extends DefaultListCellRenderer {
-
-    /** 原型里相邻条目的高亮是连续贴合的，所以不内缩 */
-    private static final int INSET = 0;
 
     /** 条目文字左内边距，对应原型的 li padding-left */
     private static final int TEXT_INSET = 10;
@@ -70,14 +66,12 @@ public class GlassListCellRenderer extends DefaultListCellRenderer {
         Gfx.antialias(g2);
         Gfx.antialiasText(g2);
 
-        int width = getWidth() - INSET * 2;
-        int height = getHeight() - INSET * 2;
-        Shape pill = new RoundRectangle2D.Float(INSET, INSET, width, height, theme.radiusSm, theme.radiusSm);
+        // 原型里相邻条目的高亮是连续贴合的，所以铺满整格、不内缩
+        Shape pill = new RoundRectangle2D.Float(0, 0, getWidth(), getHeight(), theme.radiusSm, theme.radiusSm);
 
-        boolean isPill = selected;
         boolean hovered = listEnabled && !selected && index >= 0 && index == hoverIndex;
 
-        if (isPill) {
+        if (selected) {
             // 原型里列表选中态是纯色填充，没有渐变
             g2.setColor(theme.accent);
             g2.fill(pill);
@@ -87,18 +81,16 @@ public class GlassListCellRenderer extends DefaultListCellRenderer {
         }
 
         g2.setFont(getFont());
-        if (isPill) {
+        if (selected) {
             g2.setColor(theme.primaryText);
         } else {
             g2.setColor(listEnabled ? theme.textPrimary : theme.textMuted);
         }
 
-        Rectangle clip = g2.getClipBounds();
-        g2.clipRect(INSET + TEXT_INSET, 0, Math.max(0, width - TEXT_INSET * 2), getHeight());
+        g2.clipRect(TEXT_INSET, 0, Math.max(0, getWidth() - TEXT_INSET * 2), getHeight());
         FontMetrics metrics = g2.getFontMetrics();
         int baseline = (getHeight() + metrics.getAscent() - metrics.getDescent()) / 2;
-        g2.drawString(getText(), INSET + TEXT_INSET, baseline);
-        if (clip != null) g2.setClip(clip);
+        g2.drawString(getText(), TEXT_INSET, baseline);
 
         g2.dispose();
     }

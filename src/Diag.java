@@ -24,11 +24,6 @@ public final class Diag {
     private Diag() {
     }
 
-    /** 供调用方在构造昂贵的诊断信息之前先判断，避免白做 */
-    public static boolean isEnabled() {
-        return ENABLED;
-    }
-
     public static void log(String message) {
         if (!ENABLED) return;
         String line = String.format("%1$tH:%1$tM:%1$tS.%1$tL [%2$d] %3$s",

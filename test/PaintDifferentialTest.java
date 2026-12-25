@@ -6,9 +6,6 @@ import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.awt.image.DataBufferInt;
 import java.io.File;
-import java.lang.reflect.Field;
-import java.lang.reflect.Method;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 
@@ -50,7 +47,7 @@ public class PaintDifferentialTest {
         Path songsDir = null;
         JFrame frame = new JFrame();
         try {
-            songsDir = createLibrary();
+            songsDir = PanelProbe.createLibrary(TRACKS);
             frame.setUndecorated(true);
             // 引擎换成内存替身：面板一进播放中，进度条才会被启用（把手只在启用时画）
             FakeEngine.Factory engines = new FakeEngine.Factory();
@@ -58,18 +55,18 @@ public class PaintDifferentialTest {
             frame.add(panel);
             frame.pack();
 
-            Object model = field(panel, "model");
-            JSlider slider = (JSlider) field(panel, "progressSlider");
-            PlaybackSession playback = (PlaybackSession) field(panel, "playback");
-            invoke(model, "selectTrack", 0);
+            PlaybackModel model = (PlaybackModel) PanelProbe.field(panel, "model");
+            JSlider slider = (JSlider) PanelProbe.field(panel, "progressSlider");
+            PlaybackSession playback = (PlaybackSession) PanelProbe.field(panel, "playback");
+            model.selectTrack(0);
             playback.play(TRACKS[0] + ".wav");
-            invoke(panel, "refreshControls");
-            invoke(panel, "renderProgress");
+            PanelProbe.invoke(panel, "refreshControls");
+            PanelProbe.invoke(panel, "renderProgress");
             // 顺带钉住"面板真的接上了会话"：启用态是从会话的状态读出来的，
             // 面板要是还留着自己那份状态，这里就会是禁用的
             Expect.isTrue(slider.isEnabled(), "会话进入播放中之后，进度条应当可用");
             // 把手只在悬停或拖动时显形，而拖尾正是它画出来的——先让它现身
-            setField(slider.getUI(), "trackHovered", true);
+            PanelProbe.setField(slider.getUI(), "trackHovered", true);
 
             Expect.section("拖动一步");
             checkStep(panel, slider, 49, 50, true);
@@ -88,7 +85,7 @@ public class PaintDifferentialTest {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         } finally {
-            deleteQuietly(songsDir);
+            PanelProbe.deleteLibrary(songsDir, TRACKS);
         }
     }
 
@@ -102,11 +99,11 @@ public class PaintDifferentialTest {
 
         slider.setValue(from);
         Rectangle thumbBefore = MusicControlPanel.thumbBoundsOf(slider);
-        BufferedImage before = render(panel);
+        BufferedImage before = PanelProbe.render(panel);
 
         slider.setValue(to);
         Rectangle thumbAfter = MusicControlPanel.thumbBoundsOf(slider);
-        BufferedImage after = render(panel);
+        BufferedImage after = PanelProbe.render(panel);
 
         Rectangle region = MusicControlPanel.repaintRegionOf(slider, thumbAfter, thumbBefore);
         region.translate(slider.getX(), slider.getY());
@@ -118,7 +115,7 @@ public class PaintDifferentialTest {
 
         // 局部重绘的规矩：画布先处于旧状态，只按重绘范围补画一次
         slider.setValue(from);
-        BufferedImage partial = render(panel);
+        BufferedImage partial = PanelProbe.render(panel);
         slider.setValue(to);
         patch(panel, partial, region);
         Expect.isTrue(samePixels(partial, after), where + "：按该范围局部重绘与整块重绘逐像素一致");
@@ -129,15 +126,6 @@ public class PaintDifferentialTest {
             Expect.isTrue(area < trackArea,
                     where + "：重绘面积应当小于整条轨道，" + area + " px² vs " + trackArea + " px²");
         }
-    }
-
-    private static BufferedImage render(MusicControlPanel panel) {
-        BufferedImage image = new BufferedImage(panel.getWidth(), panel.getHeight(),
-                BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g2 = image.createGraphics();
-        panel.paint(g2);
-        g2.dispose();
-        return image;
     }
 
     /** 按给定范围补画一次，等价于 RepaintManager 收到这块脏区后做的事 */
@@ -176,48 +164,5 @@ public class PaintDifferentialTest {
 
     private static int[] pixels(BufferedImage image) {
         return ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
-    }
-
-    /** 只造出文件名：绘制路径不会去读这些文件 */
-    private static Path createLibrary() throws Exception {
-        Path dir = Files.createTempDirectory("audioplayer-paint-test");
-        for (String track : TRACKS) {
-            Files.createFile(dir.resolve(track + ".wav"));
-        }
-        return dir;
-    }
-
-    private static void deleteQuietly(Path dir) {
-        if (dir == null) return;
-        try {
-            for (String name : TRACKS) {
-                Files.deleteIfExists(dir.resolve(name + ".wav"));
-            }
-            Files.deleteIfExists(dir);
-        } catch (Exception ignored) {
-            // 临时目录删不掉不影响结论
-        }
-    }
-
-    private static Object field(Object target, String name) throws Exception {
-        Field field = target.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        return field.get(target);
-    }
-
-    private static void setField(Object target, String name, Object value) throws Exception {
-        Field field = target.getClass().getDeclaredField(name);
-        field.setAccessible(true);
-        field.set(target, value);
-    }
-
-    private static void invoke(Object target, String name, Object... args) throws Exception {
-        for (Method method : target.getClass().getDeclaredMethods()) {
-            if (!method.getName().equals(name) || method.getParameterCount() != args.length) continue;
-            method.setAccessible(true);
-            method.invoke(target, args);
-            return;
-        }
-        throw new NoSuchMethodException(name);
     }
 }

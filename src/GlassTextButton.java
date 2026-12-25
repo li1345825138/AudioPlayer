@@ -1,9 +1,6 @@
 import javax.swing.JButton;
-import java.awt.Color;
-import java.awt.Composite;
 import java.awt.Dimension;
 import java.awt.FontMetrics;
-import java.awt.GradientPaint;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.Shape;
@@ -30,12 +27,7 @@ public class GlassTextButton extends JButton {
         super(text);
         this.theme = theme;
         setFont(theme.fontButton);
-        setContentAreaFilled(false);
-        setBorderPainted(false);
-        setFocusPainted(false);
-        setOpaque(false);
-        setRolloverEnabled(true);
-        setFocusable(false);
+        Gfx.stripChrome(this);
     }
 
     @Override
@@ -52,7 +44,7 @@ public class GlassTextButton extends JButton {
         Gfx.antialias(g2);
         Gfx.antialiasText(g2);
 
-        Composite previous = Gfx.pushAlpha(g2, isEnabled() ? 1f : theme.disabledAlpha);
+        Gfx.applyEnabledAlpha(g2, theme, isEnabled());
 
         int width = getWidth() - PAD * 2;
         int height = getHeight() - PAD * 2;
@@ -61,9 +53,7 @@ public class GlassTextButton extends JButton {
         boolean hovered = getModel().isRollover();
         Gfx.softShadow(g2, body, hovered ? theme.hoverShadow : theme.buttonShadow);
 
-        Color start = hovered ? theme.primaryHoverFrom : theme.accent;
-        Color end = hovered ? theme.primaryHoverTo : theme.accentEnd;
-        g2.setPaint(new GradientPaint(PAD, PAD, start, PAD + width, PAD + height, end));
+        g2.setPaint(Gfx.primaryGradient(theme, hovered, PAD, PAD, width, height));
         g2.fill(body);
 
         g2.setFont(getFont());
@@ -73,7 +63,6 @@ public class GlassTextButton extends JButton {
         int textY = (getHeight() - metrics.getHeight()) / 2 + metrics.getAscent();
         g2.drawString(getText(), textX, textY);
 
-        g2.setComposite(previous);
         g2.dispose();
     }
 }

@@ -1,7 +1,8 @@
+import javax.swing.AbstractButton;
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Color;
-import java.awt.Composite;
+import java.awt.GradientPaint;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.Shape;
@@ -42,16 +43,28 @@ public final class Gfx {
         g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
     }
 
+    /** 去掉按钮的系统外观，只留下悬停状态的跟踪，外观由各控件自己画 */
+    public static void stripChrome(AbstractButton button) {
+        button.setContentAreaFilled(false);
+        button.setBorderPainted(false);
+        button.setFocusPainted(false);
+        button.setOpaque(false);
+        button.setRolloverEnabled(true);
+        button.setFocusable(false);
+    }
+
     /**
-     * 用一层透明度绘制整个图形，用于表达"禁用"
-     * @param g2 画笔
-     * @param alpha 不透明度
-     * @return 调用前的合成模式，调用方应恢复它
+     * 控件禁用时，让后续绘制整体变淡
+     * @param g2 控件自己 create 出来的画笔，用完即 dispose，所以不必恢复合成模式
      */
-    public static Composite pushAlpha(Graphics2D g2, float alpha) {
-        Composite previous = g2.getComposite();
-        g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alpha));
-        return previous;
+    public static void applyEnabledAlpha(Graphics2D g2, Theme theme, boolean enabled) {
+        g2.setComposite(AlphaComposite.getInstance(AlphaComposite.SRC_OVER, enabled ? 1f : theme.disabledAlpha));
+    }
+
+    /** 主按钮的对角渐变，从图形左上角铺到右下角 */
+    public static GradientPaint primaryGradient(Theme theme, boolean hovered, int x, int y, int width, int height) {
+        return new GradientPaint(x, y, hovered ? theme.primaryHoverFrom : theme.accent,
+                x + width, y + height, hovered ? theme.primaryHoverTo : theme.accentEnd);
     }
 
     /**
@@ -62,7 +75,6 @@ public final class Gfx {
      */
     public static void softShadow(Graphics2D g2, Shape shape, Theme.Shadow shadow) {
         if (shadow.spread() <= 0) return;
-        Composite previousComposite = g2.getComposite();
         Stroke previousStroke = g2.getStroke();
 
         g2.translate(0, shadow.offsetY());
@@ -74,7 +86,6 @@ public final class Gfx {
         g2.translate(0, -shadow.offsetY());
 
         g2.setStroke(previousStroke);
-        g2.setComposite(previousComposite);
     }
 
     /** 由外向内的一圈圈描边，越靠内越深 */
