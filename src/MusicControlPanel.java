@@ -52,6 +52,9 @@ public class MusicControlPanel extends JPanel {
     private static final int CONTENT_RIGHT = DESIGN_WIDTH - CONTROL_PADDING;
     private static final int CONTENT_WIDTH = CONTENT_RIGHT - CONTENT_LEFT;
 
+    /** 曲库文件的扩展名。曲目名 = 文件名去掉末尾这一段 */
+    private static final String TRACK_EXTENSION = ".wav";
+
     private static final String PLACEHOLDER = "<== Select Music From Left Side First";
 
     /**
@@ -143,9 +146,12 @@ public class MusicControlPanel extends JPanel {
             JOptionPane.showMessageDialog(this, "songs directory is not exists, auto create", "Warning", JOptionPane.WARNING_MESSAGE);
             return List.of();
         }
-        String[] musicNames = musicFiles.list((dir, name) -> name.endsWith(".wav"));
+        String[] musicNames = musicFiles.list((dir, name) -> name.endsWith(TRACK_EXTENSION));
         if (musicNames == null) return List.of();
-        return Arrays.stream(musicNames).map(name -> name.replace(".wav", "")).toList();
+        // 只截末尾：曲目名里可能本来就带 .wav，全部替换掉就拼不回原来的文件了
+        return Arrays.stream(musicNames)
+                .map(name -> name.substring(0, name.length() - TRACK_EXTENSION.length()))
+                .toList();
     }
 
     /**
@@ -155,7 +161,7 @@ public class MusicControlPanel extends JPanel {
      * @return 曲目文件路径
      */
     private String trackPath(String track) {
-        return musicPath + track + ".wav";
+        return musicPath + track + TRACK_EXTENSION;
     }
 
     /**

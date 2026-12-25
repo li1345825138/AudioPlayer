@@ -31,6 +31,7 @@ public class PlaybackSessionTest {
         sameTrackIsNotReloaded();
         switchingTrackReleasesTheOldOne();
         supersededLoadClosesItsOwnEngine();
+        stopDuringLoadForgetsTheOldDuration();
         loadFailureEndsCleanly();
         unusableEngineEndsCleanly();
         playbackFailureEndsCleanly();
@@ -101,6 +102,25 @@ public class PlaybackSessionTest {
         Expect.isTrue(waitUntil(() -> engines.at(0).count("close") == 1), "被取代的装载关掉自己刚开的那一条");
         Expect.equal(engines.at(0).count("play"), 0, "被取代的那一条从不出声");
         Expect.isTrue(waitUntil(() -> engines.at(1).count("play") == 1), "取而代之的那一条正常出声");
+    }
+
+    private static void stopDuringLoadForgetsTheOldDuration() {
+        Expect.section("切歌后装载途中停止");
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        Recorder recorder = new Recorder();
+        PlaybackSession session = new PlaybackSession(engines, recorder);
+
+        engines.durationNext = 90_000;
+        session.play("a.wav");
+        Expect.isTrue(waitUntil(() -> new Progress(0, 90_000).equals(recorder.lastProgress())), "先播起来并报出总时长");
+
+        CountDownLatch gate = new CountDownLatch(1);
+        engines.gate = gate;
+        session.play("b.wav");                       // 装载卡住，总时长还不知道
+        Expect.isTrue(waitUntil(() -> engines.count() == 2), "新曲目开始装载");
+        session.stop();
+        Expect.equal(recorder.lastProgress(), new Progress(0, 0), "不能把上一首的总时长报给新曲目");
+        gate.countDown();
     }
 
     private static void loadFailureEndsCleanly() {

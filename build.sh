@@ -62,7 +62,7 @@ if [ "$RUN_TESTS" -eq 1 ]; then
     echo "==> 编译并运行断言测试"
     mkdir -p "$TEST_OUT_DIR"
     javac -encoding UTF-8 -cp "$OUT_DIR" -d "$TEST_OUT_DIR" "$TEST_DIR"/*.java
-    for suite in PlaybackModelTest PlaybackSessionTest PaintDifferentialTest WavFrameSourceTest; do
+    for suite in PlaybackModelTest PlaybackSessionTest MusicLibraryTest PaintDifferentialTest WavFrameSourceTest; do
         if ! java -cp "${OUT_DIR}${PATH_SEP}${TEST_OUT_DIR}" "$suite"; then
             echo "断言失败，中止打包。中间产物留在 $OUT_DIR/ 与 $TEST_OUT_DIR/ 便于排查。" >&2
             exit 1

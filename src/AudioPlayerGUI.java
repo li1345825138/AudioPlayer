@@ -1,4 +1,5 @@
 import javax.swing.JFrame;
+import javax.swing.SwingUtilities;
 import java.awt.Dimension;
 import java.awt.Toolkit;
 
@@ -34,7 +35,7 @@ public class AudioPlayerGUI extends JFrame {
         // 播放是流式的：常驻内存只有约一秒的读缓冲，堆上限不再是"能不能开播"的约束
         Diag.log("启动：堆上限 " + Runtime.getRuntime().maxMemory() / 1024 / 1024 + "MB，JDK "
                 + System.getProperty("java.version"));
-        Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();
-        new AudioPlayerGUI(screenSize);
+        // Swing 组件只能在事件线程上创建与改动，main 跑在主线程上，要切过去
+        SwingUtilities.invokeLater(() -> new AudioPlayerGUI(Toolkit.getDefaultToolkit().getScreenSize()));
     }
 }

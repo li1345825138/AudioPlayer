@@ -99,10 +99,12 @@ public final class PlaybackSession {
             ticket = new Object();
             generation = ticket;
             reusable = trackPath.equals(engineTrack) && engine != null && engine.isUsable() ? engine : null;
-            if (reusable == null && engine != null) {
+            if (reusable == null) {
                 doomed = engine;
                 engine = null;
                 engineTrack = null;
+                // 新的一首装载完之前总时长未知，别拿上一首的顶替
+                knownDurationMs = 0;
             }
             // 停止≠暂停：从停止态起播要回零，从暂停态续播不能回零
             resume = reusable != null && state == PlaybackState.Paused;
@@ -245,7 +247,8 @@ public final class PlaybackSession {
         // 在命令线程上读一次总时长（与其它引擎操作同一根线程），收尾时就不必再去问引擎
         long loadedDuration = created.progress().durationMs();
         synchronized (lock) {
-            knownDurationMs = loadedDuration;
+            // 读时长期间可能已经换了曲目，那就别把这一首的写回去
+            if (ticket == generation) knownDurationMs = loadedDuration;
         }
         if (!stillWanted) {
             // 装载途中用户按了暂停或停止：这一首留在手上等下次播，但不要出声

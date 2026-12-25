@@ -5,6 +5,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 
 /**
  * 从外面摆弄控制面板的脚手架：造临时曲库、读写私有成员、离屏渲染。
@@ -68,9 +69,12 @@ final class PanelProbe {
         field.set(target, value);
     }
 
-    static void invoke(Object target, String name) throws Exception {
-        Method method = target.getClass().getDeclaredMethod(name);
+    /** 调用私有方法。参数只支持字符串，目前够用 */
+    static Object invoke(Object target, String name, String... args) throws Exception {
+        Class<?>[] types = new Class<?>[args.length];
+        Arrays.fill(types, String.class);
+        Method method = target.getClass().getDeclaredMethod(name, types);
         method.setAccessible(true);
-        method.invoke(target);
+        return method.invoke(target, (Object[]) args);
     }
 }
