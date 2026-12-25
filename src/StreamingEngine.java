@@ -36,7 +36,8 @@ public final class StreamingEngine implements AudioEngine {
     /** 播放线程与音频线的守护：读帧、seek、关流都在它后面 */
     private final Object lock = new Object();
 
-    private PlaybackState state = PlaybackState.Stopped;
+    // 是否算在播。暂停与停止在引擎里没有区别，三态的播放状态归播放会话
+    private boolean playing;
 
     // 是否单曲循环。真正的循环是播放循环读到 data 末尾时回跳第 0 帧
     private volatile boolean repeat;
@@ -51,10 +52,10 @@ public final class StreamingEngine implements AudioEngine {
     private volatile boolean failed;
 
     // 按帧读取的 WAV 数据源，只在 lock 之后动
-    private WavFrameSource source;
+    private final WavFrameSource source;
 
     // 输出音频线
-    private SourceDataLine line;
+    private final SourceDataLine line;
 
     // 播放循环线程；每轮播放起一根，退出后留着引用供判活
     private Thread player;
@@ -65,27 +66,30 @@ public final class StreamingEngine implements AudioEngine {
      */
     private long lineFrameOffset;
 
-    /**
-     * @param listener 引擎侧事件（曲目播完 / 被外力停）的去处
-     */
-    public StreamingEngine(AudioEngine.Listener listener) {
+    private StreamingEngine(WavFrameSource source, SourceDataLine line, AudioEngine.Listener listener) {
+        this.source = source;
+        this.line = line;
         this.listener = listener;
     }
 
     /**
      * 打开曲目并准备好音频线。只解析头部，不读音频数据，耗时以毫秒计。
      * @param trackPath 曲目文件路径
+     * @param listener 引擎侧事件（曲目播完 / 被外力停）的去处
+     * @return 已经装载好的引擎
      */
-    public void load(String trackPath) {
+    public static StreamingEngine open(String trackPath, AudioEngine.Listener listener) {
         long start = System.currentTimeMillis();
         try {
-            openLine(trackPath);
+            StreamingEngine engine = openLine(trackPath, listener);
             Diag.log("加载完成 " + trackPath + "，耗时 " + (System.currentTimeMillis() - start) + "ms"
-                    + "，读缓冲 " + bufferBytes(source.format()) / 1024 + "KB");
+                    + "，读缓冲 " + bufferBytes(engine.source.format()) / 1024 + "KB");
+            return engine;
         } catch (Exception e) {
             Diag.log("加载音频失败 " + trackPath, e);
             System.err.println("Exception occur on initial the Audio Stream");
             System.exit(-1);
+            throw new IllegalStateException(e);     // exit 不会返回，这句只为让编译器知道
         } catch (Throwable t) {
             // 只捕 Exception 会漏掉 OutOfMemoryError：那样异常会直接掀掉工作线程，
             // 界面还停在"播放中"，看不出任何征兆
@@ -95,27 +99,24 @@ public final class StreamingEngine implements AudioEngine {
     }
 
     /** 开帧源与音频线。帧源拿到而线拿不到时把帧源一起收掉，别留半个打开的文件 */
-    private void openLine(String trackPath) throws IOException, LineUnavailableException {
+    private static StreamingEngine openLine(String trackPath, AudioEngine.Listener listener)
+            throws IOException, LineUnavailableException {
         WavFrameSource opened = WavFrameSource.open(new File(trackPath));
         AudioFormat format = opened.format();
         try {
-            this.line = AudioSystem.getSourceDataLine(format);
-            this.line.open(format, bufferBytes(format));
+            SourceDataLine line = AudioSystem.getSourceDataLine(format);
+            line.open(format, bufferBytes(format));
+            return new StreamingEngine(opened, line, listener);
         } catch (LineUnavailableException | IllegalArgumentException e) {
             closeQuietly(opened);
-            this.line = null;
             throw e;
         }
-        this.source = opened;
-        this.state = PlaybackState.Stopped;
-        this.lineFrameOffset = 0;
-        this.halted = false;
     }
 
     @Override
     public void play() {
         synchronized (lock) {
-            if (line == null || closed || failed) return;
+            if (closed || failed) return;
             halted = false;
             try {
                 // 先让线转起来：暂停后继续只是重新 start，线的缓冲与计数都不动
@@ -125,19 +126,24 @@ public final class StreamingEngine implements AudioEngine {
                 fail(t);
                 throw t;
             }
-            state = PlaybackState.Playing;
-            if (player == null || !player.isAlive()) {
-                player = Thread.ofVirtual().name("audioplayer-engine").start(this::pump);
-            }
+            playing = true;
+            ensurePlayer();
+        }
+    }
+
+    /** 播放线程不在跑就起一根，保证同一时刻最多一个写者。调用方需持有 lock */
+    private void ensurePlayer() {
+        if (player == null || !player.isAlive()) {
+            player = Thread.ofVirtual().name("audioplayer-engine").start(this::pump);
         }
     }
 
     @Override
     public void pause() {
         synchronized (lock) {
-            if (line == null || closed) return;
+            if (closed) return;
             halted = true;
-            if (state == PlaybackState.Playing) state = PlaybackState.Paused;
+            playing = false;
         }
         // stop() 让阻塞中的 write / drain 立即返回，播放循环下一轮看到 halted 就退出
         this.line.stop();
@@ -147,9 +153,9 @@ public final class StreamingEngine implements AudioEngine {
     @Override
     public void rewind() {
         synchronized (lock) {
-            if (source == null || line == null || closed) return;
+            if (closed) return;
             halted = true;
-            state = PlaybackState.Stopped;
+            playing = false;
         }
         stopPlayer();
         synchronized (lock) {
@@ -167,11 +173,9 @@ public final class StreamingEngine implements AudioEngine {
 
     @Override
     public void seek(long positionMs) {
-        boolean resume;
         long targetFrame;
         synchronized (lock) {
-            if (source == null || line == null || closed || failed) return;
-            resume = state == PlaybackState.Playing;
+            if (closed || failed) return;
             targetFrame = source.frameForMs(positionMs);
             // halted 只让播放循环退出，对外状态不变——这是"跳转"，不是"暂停"
             halted = true;
@@ -186,11 +190,9 @@ public final class StreamingEngine implements AudioEngine {
             // 缓冲里已写入的旧位置音频必须丢掉，否则跳转后还会响最多一秒的旧内容
             lineFrameOffset = line.getLongFramePosition() - targetFrame;
             halted = false;
-            if (resume && !closed && state == PlaybackState.Playing) {
+            if (playing) {
                 line.start();
-                if (player == null || !player.isAlive()) {
-                    player = Thread.ofVirtual().name("audioplayer-engine").start(this::pump);
-                }
+                ensurePlayer();
             }
         }
     }
@@ -203,25 +205,20 @@ public final class StreamingEngine implements AudioEngine {
 
     @Override
     public Progress progress() {
-        WavFrameSource current;
-        SourceDataLine output;
         long offset;
         synchronized (lock) {
-            current = this.source;
-            output = this.line;
             offset = this.lineFrameOffset;
         }
-        if (current == null) return new Progress(0, 0);
-        long totalMs = current.durationMs();
-        if (output == null || closed) return new Progress(0, totalMs);
+        long totalMs = source.durationMs();
+        if (closed) return new Progress(0, totalMs);
         long linePosition;
         try {
-            linePosition = output.getLongFramePosition();
+            linePosition = line.getLongFramePosition();
         } catch (IllegalStateException e) {
             // 进度线程读到一半，引擎正好被关掉：这一拍不再报位置
             return new Progress(0, totalMs);
         }
-        long frames = current.frameCount();
+        long frames = source.frameCount();
         long played = linePosition - offset;
         if (frames > 0 && played > frames) {
             // 循环播放时线的位置一路累加、永远超过总时长，取余才是本轮内的位置——
@@ -229,14 +226,12 @@ public final class StreamingEngine implements AudioEngine {
             played %= frames;
         }
         if (played < 0) played = 0;
-        float rate = current.format().getFrameRate();
-        long positionMs = rate > 0 ? Math.min(totalMs, Math.round(played * 1000.0 / rate)) : 0;
-        return new Progress(positionMs, totalMs);
+        return new Progress(Math.min(totalMs, source.msForFrame(played)), totalMs);
     }
 
     @Override
     public boolean isUsable() {
-        return this.line != null && !this.closed && !this.failed;
+        return !this.closed && !this.failed;
     }
 
     @Override
@@ -245,10 +240,9 @@ public final class StreamingEngine implements AudioEngine {
             // 幂等：被取代的启动与取而代之的停止可能都会来关同一个引擎，
             // 第二次关闭抛异常会走到下面的 System.exit(-1)，把整个程序带走
             if (this.closed) return;
-            if (this.source == null || this.line == null) return;
             this.closed = true;
             this.halted = true;
-            this.state = PlaybackState.Stopped;
+            this.playing = false;
         }
         try {
             stopPlayer();
@@ -266,18 +260,14 @@ public final class StreamingEngine implements AudioEngine {
      * 所以暂停/跳转/关流随时能接管；缓冲只有一秒音频，最长等这一秒。
      */
     private void pump() {
-        byte[] buffer;
-        synchronized (lock) {
-            if (source == null) return;
-            buffer = new byte[bufferBytes(source.format())];
-        }
+        byte[] buffer = new byte[bufferBytes(source.format())];
         while (true) {
             int read = -1;
             synchronized (lock) {
                 if (!canSound()) return;
                 try {
                     read = source.read(buffer, 0, buffer.length);
-                    if (read < 0 && repeat && !closed) {
+                    if (read < 0 && repeat) {
                         // 一轮播完：回跳第 0 帧，进度靠取余自然回零
                         source.seekFrame(0);
                         continue;
@@ -315,20 +305,19 @@ public final class StreamingEngine implements AudioEngine {
         boolean natural;
         synchronized (lock) {
             // 暂停/停止/关流引起的停止不算，别把界面打回停止态
-            natural = !halted && !closed && state == PlaybackState.Playing;
-            if (natural) state = PlaybackState.Stopped;
+            natural = canSound();
+            if (natural) playing = false;
         }
         if (natural) listener.stopped();
     }
 
-    /** 播放循环是否还该出声。调用方需持有 lock */
+    /** 播放循环是否还该出声。关闭与出声失败都会把 playing 一并收掉，不必另查。调用方需持有 lock */
     private boolean canSound() {
-        return !halted && !closed && !failed && state == PlaybackState.Playing;
+        return !halted && playing;
     }
 
     /** 让播放循环退出并丢掉线上没播的音频。跳转与回零都要先把这一步做完再动帧源 */
     private void stopPlayer() {
-        if (this.line == null) return;
         // 先停线把阻塞中的 write 叫醒，等写者真的退出，再 flush——
         // 反过来会把正要写入的那一小块留在缓冲里
         this.line.stop();
@@ -346,7 +335,7 @@ public final class StreamingEngine implements AudioEngine {
         }
     }
 
-    /** 读缓冲字节数：约一秒音频，向上取整到整帧。line.open 与 write 都要求整帧 */
+    /** 读缓冲字节数：约一秒音频，向下取整到整帧。line.open 与 write 都要求整帧 */
     private static int bufferBytes(AudioFormat format) {
         int frameSize = Math.max(1, format.getFrameSize());
         long bytes = Math.round(format.getFrameRate() * frameSize * READ_BUFFER_MS / 1000.0);
@@ -358,7 +347,7 @@ public final class StreamingEngine implements AudioEngine {
         this.failed = true;
         this.halted = true;
         synchronized (lock) {
-            this.state = PlaybackState.Stopped;
+            this.playing = false;
         }
     }
 

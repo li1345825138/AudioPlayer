@@ -15,7 +15,7 @@ import java.nio.file.Path;
  * 把控制面板的若干状态渲染成 PNG，用于人工比对原型。
  * 这是开发工具，不打进 jar，也不属于自动化测试（见规格的 Testing Decisions）。
  *
- * 用法：java -cp out:tools-out PreviewRenderer <输出目录>
+ * 用法：java -cp out:test-out:tools-out PreviewRenderer <输出目录>
  *
  * @author li1345825138
  * @date 10/10/2026
@@ -97,7 +97,7 @@ public class PreviewRenderer {
 
         // 5. 播放中勾选 Repeat：确认自绘对勾画得对
         javax.swing.JCheckBox repeat = (javax.swing.JCheckBox) field(panel, "repeatCheckBox");
-        // 与真实点击同一条路径：勾选框先选中自己，ActionListener 再把选择交给会话
+        // 只置勾选态看绘制：setSelected 不触发 ActionListener，不经过会话
         repeat.setSelected(true);
         BufferedImage repeating = writePng(panel, outputDir.resolve("06-repeat-checked.png"));
         writeZoom(repeating, outputDir.resolve("07-repeat-zoom.png"));

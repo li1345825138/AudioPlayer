@@ -85,10 +85,6 @@ final class FakeEngine implements AudioEngine {
 
     // ================= 给测试用的旋钮 =================
 
-    String trackPath() {
-        return trackPath;
-    }
-
     /** 伪造一次"曲目播完了" */
     void finish() {
         listener.stopped();
@@ -109,13 +105,6 @@ final class FakeEngine implements AudioEngine {
     int count(String call) {
         synchronized (calls) {
             return Collections.frequency(calls, call);
-        }
-    }
-
-    /** 按调用顺序列出包含该动作的流水，便于断言"回零在出声之前" */
-    int indexOf(String call) {
-        synchronized (calls) {
-            return calls.indexOf(call);
         }
     }
 
@@ -182,10 +171,6 @@ final class FakeEngine implements AudioEngine {
             synchronized (created) {
                 return created.get(index);
             }
-        }
-
-        FakeEngine last() {
-            return at(count() - 1);
         }
     }
 }

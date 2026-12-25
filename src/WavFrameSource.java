@@ -14,7 +14,7 @@ import java.io.RandomAccessFile;
  * 且不同实现的 mark/reset 行为差异会拖累流式语义；头只有几十字节，自己读最可控。
  * 非 PCM（float、ADPCM 等）与坏文件在 open 时就被拒绝，交给上层走加载失败路径。
  *
- * 线程模型：实例只被引擎的播放循环单线程使用，不加锁。
+ * 线程模型：自身不加锁。读取在播放线程、定位在命令线程，由引擎的锁保护。
  *
  * @author li1345825138
  * @date 10/12/2026
@@ -78,9 +78,14 @@ public final class WavFrameSource implements Closeable {
 
     /** 总时长毫秒；帧率为 0（畸形文件）时返回 0 */
     public long durationMs() {
+        return msForFrame(frames);
+    }
+
+    /** 帧号换算成毫秒；帧率为 0（畸形文件）时返回 0 */
+    public long msForFrame(long frame) {
         float rate = format.getFrameRate();
         if (rate <= 0) return 0;
-        return Math.round(frames * 1000.0 / rate);
+        return Math.round(frame * 1000.0 / rate);
     }
 
     /** 毫秒换算成帧号，越界钳制到 [0, frames] */
@@ -202,7 +207,6 @@ public final class WavFrameSource implements Closeable {
         int blockAlign = readU16(raf);
         int bits = readU16(raf);
 
-        int effectiveTag = tag;
         if (tag == FORMAT_TAG_EXTENSIBLE) {
             // 扩展区：cbSize(2) + validBits(2) + channelMask(4) + SubFormat GUID(16)，
             // GUID 前 2 字节小端是真正的格式标签
@@ -212,10 +216,7 @@ public final class WavFrameSource implements Closeable {
             if (subTag != FORMAT_TAG_PCM) {
                 throw new IOException("不支持的格式：EXTENSIBLE 子格式 0x" + Integer.toHexString(subTag) + "（仅支持线性 PCM）");
             }
-            effectiveTag = FORMAT_TAG_PCM;
-        }
-
-        if (effectiveTag != FORMAT_TAG_PCM) {
+        } else if (tag != FORMAT_TAG_PCM) {
             throw new IOException("不支持的格式 0x" + Integer.toHexString(tag) + "（仅支持线性 PCM）");
         }
         if (channels <= 0 || rate <= 0) throw new IOException("声道数或采样率非法");

@@ -30,7 +30,7 @@ import java.util.List;
  * Music Control Panel
  * Glassmorphism 外观的播放控制面板，见 docs/specs/2026-10-10-glassmorphism-ui-rebuild.md
  *
- * 面板只做两件事：把 PlaybackModel 的状态渲染出来，把用户操作翻译成模型迁移与音频引擎调用。
+ * 面板只做两件事：把 PlaybackModel 的状态渲染出来，把用户操作翻译成模型迁移与播放会话调用。
  *
  * @author li1345825138
  * @date 11/24/2022
@@ -59,11 +59,7 @@ public class MusicControlPanel extends JPanel {
      * 仍由播放会话放到命令线程上，免得任何一次打开设备卡住界面。
      * 换成别的引擎只改这一处。
      */
-    private static final AudioEngineFactory STREAMING_ENGINE_FACTORY = (track, listener) -> {
-        StreamingEngine engine = new StreamingEngine(listener);
-        engine.load(track);
-        return engine;
-    };
+    private static final AudioEngineFactory STREAMING_ENGINE_FACTORY = StreamingEngine::open;
 
     private final Theme theme = Theme.GLASSMORPHISM;
 
@@ -517,8 +513,8 @@ public class MusicControlPanel extends JPanel {
         public void progressChanged(Progress progress) {
             SwingUtilities.invokeLater(() -> {
                 model.setDurationMs(progress.durationMs());
-                // 拖动期间不要用后台位置把把手和时间标签拉回去
-                if (!model.isSeeking()) model.tick(progress.positionMs());
+                // 拖动期间 tick 会自行忽略，不会用后台位置把把手和时间标签拉回去
+                model.tick(progress.positionMs());
                 renderProgress();
             });
         }

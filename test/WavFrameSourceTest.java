@@ -1,6 +1,5 @@
 import javax.sound.sampled.AudioFormat;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 
@@ -179,9 +178,7 @@ public class WavFrameSourceTest {
         Expect.section("data 超长钳制");
         // data 块声明 99999 字节，但文件实际只有 1000 帧的数据
         byte[] fmt = fmtChunk(1, 8000, 1, 16);
-        byte[] dataHead = new byte[8];
-        System.arraycopy("data".getBytes(), 0, dataHead, 0, 4);
-        putU32(dataHead, 4, 99999);
+        byte[] dataHead = concat("data".getBytes(), u32(99999));
         byte[] payload = patternBytes(1000 * 2);
         byte[] wav = concat(riff(fmt), dataHead, payload);
         File file = writeTemp(wav);
@@ -268,16 +265,11 @@ public class WavFrameSourceTest {
     /** 拼一个完整 WAV：RIFF + fmt(+22B 扩展如果 tag=0xFFFE) + data */
     private static byte[] wavBytes(int tag, int rate, int channels, int bits, int frames) {
         int blockAlign = channels * bits / 8;
-        byte[] fmtBody;
-        if (tag == 0xFFFE) {
-            fmtBody = concat(u16(0xFFFE), u16(channels), u32(rate), u32(rate * blockAlign),
-                    u16(blockAlign), u16(bits), u16(22), u16(bits), u32(0),
-                    // SubFormat GUID：前 2 字节小端 = 1 表示 PCM，其余为固定 GUID 字节
-                    new byte[]{1, 0, 0, 0, 0, 0, 16, 0, (byte) 0x80, 0, 0, (byte) 0xAA, 0, 0x38, (byte) 0x9B, 0x71});
-        } else {
-            fmtBody = concat(u16(tag), u16(channels), u32(rate), u32(rate * blockAlign),
-                    u16(blockAlign), u16(bits));
-        }
+        if (tag != 0xFFFE) return riff(fmtChunk(tag, rate, channels, bits), dataChunk(frames, blockAlign));
+        byte[] fmtBody = concat(u16(0xFFFE), u16(channels), u32(rate), u32(rate * blockAlign),
+                u16(blockAlign), u16(bits), u16(22), u16(bits), u32(0),
+                // SubFormat GUID：前 2 字节小端 = 1 表示 PCM，其余为固定 GUID 字节
+                new byte[]{1, 0, 0, 0, 0, 0, 16, 0, (byte) 0x80, 0, 0, (byte) 0xAA, 0, 0x38, (byte) 0x9B, 0x71});
         return riff(chunk("fmt ", fmtBody), dataChunk(frames, blockAlign));
     }
 
@@ -314,13 +306,6 @@ public class WavFrameSourceTest {
         return new byte[]{(byte) v, (byte) (v >>> 8), (byte) (v >>> 16), (byte) (v >>> 24)};
     }
 
-    private static void putU32(byte[] target, int offset, int v) {
-        target[offset] = (byte) v;
-        target[offset + 1] = (byte) (v >>> 8);
-        target[offset + 2] = (byte) (v >>> 16);
-        target[offset + 3] = (byte) (v >>> 24);
-    }
-
     private static byte[] concat(byte[]... parts) {
         int total = 0;
         for (byte[] p : parts) total += p.length;
@@ -338,9 +323,7 @@ public class WavFrameSourceTest {
     private static File writeTemp(byte[] content) throws IOException {
         File file = File.createTempFile("wavtest", ".wav");
         file.deleteOnExit();
-        try (FileOutputStream out = new FileOutputStream(file)) {
-            out.write(content);
-        }
+        Files.write(file.toPath(), content);
         return file;
     }
 

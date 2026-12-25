@@ -18,7 +18,7 @@ import java.util.List;
  *
  * 本机没有音频设备，这里只量绘制与分配，量不到真实播放中的 CPU。
  *
- * 用法：java -cp out:tools-out PaintBench
+ * 用法：java -cp out:test-out:tools-out PaintBench
  *
  * @author li1345825138
  * @date 10/14/2026
@@ -58,11 +58,13 @@ public class PaintBench {
 
         JFrame frame = new JFrame();
         frame.setUndecorated(true);
-        MusicControlPanel panel = new MusicControlPanel(songsDir + File.separator);
+        // 引擎换成内存替身：要量"播放中"就得真的把会话驱到播放中，而替身不必开音频设备
+        MusicControlPanel panel = new MusicControlPanel(songsDir + File.separator, new FakeEngine.Factory());
         frame.add(panel);
         frame.pack();
 
         Object model = field(panel, "model");
+        PlaybackSession playback = (PlaybackSession) field(panel, "playback");
         javax.swing.JSlider slider = (javax.swing.JSlider) field(panel, "progressSlider");
         GlassIconButton playButton = (GlassIconButton) field(panel, "playPauseMusicBtn");
         GlassListCellRenderer renderer = (GlassListCellRenderer) field(panel, "listRenderer");
@@ -112,7 +114,7 @@ public class PaintBench {
         ((GlassIconButton) field(panel, "previousMusicBtn")).getModel().setRollover(false);
 
         // 3. 播放中：进度约 39%
-        invoke(model, "play");
+        playback.play(TRACKS[0] + ".wav");
         invoke(model, "setDurationMs", 225_000L);
         invoke(model, "tick", 88_000L);
         syncPanel(panel);

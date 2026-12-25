@@ -41,8 +41,7 @@ public final class PlaybackSession {
     /**
      * 引擎命令的执行者：**单线程**。
      * 顺序是有意义的——"先播后停"不能被倒过来执行，否则界面已经显示停止、声音却响着。
-     * 每次一个新线程的池给不了这个保证。顺带它也保证同一时刻只有一次装载在跑，
-     * 不会出现两份 PCM 同时占着堆。
+     * 每次一个新线程的池给不了这个保证。顺带它也保证同一时刻只有一次装载在跑。
      */
     private final ExecutorService commands =
             Executors.newSingleThreadExecutor(Thread.ofVirtual().name("audioplayer-commands").factory());
@@ -111,22 +110,16 @@ public final class PlaybackSession {
             state = PlaybackState.Playing;
         }
         if (doomed != null) {
-            AudioEngine stale = doomed;
-            commands.execute(stale::close);
+            commands.execute(doomed::close);
         }
         // 立刻算作在播：装载慢不是失败，界面不该先显示一会儿停止再跳成播放
         observer.stateChanged(PlaybackState.Playing);
 
         if (reusable != null) {
-            AudioEngine playing = reusable;
             commands.execute(() -> {
                 try {
-                    if (resume) {
-                        playing.play();
-                    } else {
-                        playing.rewind();
-                        playing.play();
-                    }
+                    if (!resume) reusable.rewind();
+                    reusable.play();
                 } catch (Throwable t) {
                     playbackFailed(ticket, t);
                     return;
@@ -232,14 +225,11 @@ public final class PlaybackSession {
         boolean wantRepeat;
         synchronized (lock) {
             superseded = ticket != generation;
+            stillWanted = state == PlaybackState.Playing;
+            wantRepeat = repeat;
             if (!superseded) {
                 engine = created;
                 engineTrack = trackPath;
-                stillWanted = state == PlaybackState.Playing;
-                wantRepeat = repeat;
-            } else {
-                stillWanted = false;
-                wantRepeat = false;
             }
         }
         if (superseded) {
@@ -329,19 +319,19 @@ public final class PlaybackSession {
         Thread.ofVirtual().name("audioplayer-progress").start(() -> tick(ticket));
     }
 
-    /** 进度轮询。会话收尾或换代之后自行退出 */
+    /** 进度轮询。换代之后自行退出——回到停止态、换掉引擎都必然换代，只查这一样就够 */
     private void tick(Object ticket) {
         while (true) {
             AudioEngine current;
             synchronized (lock) {
-                if (ticket != generation || state == PlaybackState.Stopped || engine == null) return;
+                if (ticket != generation) return;
                 current = engine;
             }
             Progress progress = current.progress();
             // 读完之后再确认一次：这中间可能已经被停止或换了曲目，
             // 那就别把换代前的位置报出去（否则界面上会闪一下旧位置）
             synchronized (lock) {
-                if (ticket != generation || state == PlaybackState.Stopped) return;
+                if (ticket != generation) return;
                 knownDurationMs = progress.durationMs();
             }
             observer.progressChanged(progress);
