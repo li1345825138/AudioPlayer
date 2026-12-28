@@ -53,8 +53,8 @@ public final class Mp3FrameIndex {
      * 扫描 MP3 文件，建立索引。
      * @param file MP3 文件
      * @return 至少含一个 MP3 帧的索引
-     * @throws UnplayableTrackException 文件里没有 MP3 音频，或者是不受支持的格式
-     * @throws IOException 读文件时系统报告的错误，原样抛出，由 {@link Mp3FrameSource#open} 换成给用户看的原因
+     * @throws UserFacingException 文件里没有 MP3 音频，或者是不受支持的格式
+     * @throws IOException 读文件时系统报告的错误
      */
     public static Mp3FrameIndex scan(File file) throws IOException {
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
@@ -206,7 +206,7 @@ public final class Mp3FrameIndex {
                 position += header.length();
                 previous = header;
             }
-            if (first == null) throw new UnplayableTrackException("No MP3 audio found in this file");
+            if (first == null) throw new UserFacingException("No MP3 audio found in this file");
             return new Mp3FrameIndex(first, Arrays.copyOf(offsets, count), Arrays.copyOf(lengths, count), mismatched);
         }
 
@@ -282,10 +282,10 @@ public final class Mp3FrameIndex {
         /** 原因会原样显示在英文的提示对话框里 */
         private static void rejectUnsupported(Header header) throws IOException {
             if (header.layer != 3) {
-                throw new UnplayableTrackException("MPEG Layer " + (header.layer == 1 ? "I" : "II")
+                throw new UserFacingException("MPEG Layer " + (header.layer == 1 ? "I" : "II")
                         + " audio is not supported (only Layer III is)");
             }
-            if (header.freeFormat()) throw new UnplayableTrackException("Free-format MP3 is not supported");
+            if (header.freeFormat()) throw new UserFacingException("Free-format MP3 is not supported");
         }
 
         /** 开头的 ID3v2 标签之后的位置，没有标签时为 0。可以连着有几个。标签里可以有封面图，不能在里面找 MP3 帧头 */

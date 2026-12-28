@@ -59,12 +59,8 @@ public final class Mp3FrameSource implements FrameSource {
      * @throws IOException 文件里没有 MP3 音频，或者是不受支持的格式
      */
     public static Mp3FrameSource open(File file) throws IOException {
-        try {
-            Mp3FrameIndex index = Mp3FrameIndex.scan(file);
-            return new Mp3FrameSource(new RandomAccessFile(file, "r"), index);
-        } catch (IOException e) {
-            throw UnplayableTrackException.from(e);
-        }
+        Mp3FrameIndex index = Mp3FrameIndex.scan(file);
+        return new Mp3FrameSource(new RandomAccessFile(file, "r"), index);
     }
 
     @Override
@@ -136,7 +132,7 @@ public final class Mp3FrameSource implements FrameSource {
         } catch (LinkageError e) {
             // 只会是 jar 不完整。当成坏的 MP3 帧的话整首都是静音，漏出去则播放线程无声无息地结束
             Diag.log("解码库加载不了", e);
-            throw new UnplayableTrackException("The MP3 decoder could not be loaded");
+            throw new UserFacingException("The MP3 decoder could not be loaded");
         }
     }
 
@@ -256,10 +252,10 @@ public final class Mp3FrameSource implements FrameSource {
                 file.seek(index.offsetOf(mp3Frame) + done);
                 read = file.read(buffer, offset, Math.min(length, index.lengthOf(mp3Frame) - done));
                 // 索引里明明还有，文件却没有数据了
-                if (read < 0) throw UnplayableTrackException.cutShort();
+                if (read < 0) throw UserFacingException.cutShort();
             } catch (IOException e) {
-                failure = UnplayableTrackException.from(e);
-                throw failure;
+                failure = e;
+                throw e;
             }
             done += read;
             if (done == index.lengthOf(mp3Frame)) {

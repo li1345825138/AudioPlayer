@@ -3,7 +3,6 @@ import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.LineUnavailableException;
 import javax.sound.sampled.SourceDataLine;
 import java.io.File;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 
@@ -89,12 +88,12 @@ public final class StreamingEngine implements AudioEngine {
      * @param trackPath 曲目文件路径
      * @param listener 引擎侧事件（自己播完 / 播到中途失败）的去处
      * @return 已经装载好的引擎
-     * @throws IOException 装载失败，异常信息是写给用户看的原因
+     * @throws IOException 装载失败，约定同 {@link AudioEngineFactory#create}
      */
     public static StreamingEngine open(String trackPath, AudioEngine.Listener listener) throws IOException {
         long start = System.currentTimeMillis();
         // 系统给的"找不到文件"随系统语言变，这一种最常见（曲目被删了还没刷新曲库），自己说清楚
-        if (!new File(trackPath).isFile()) throw new FileNotFoundException("The file is missing: " + trackPath);
+        if (!new File(trackPath).isFile()) throw new UserFacingException("The file is missing: " + trackPath);
         StreamingEngine engine = openLine(trackPath, listener);
         Diag.log("加载完成 " + trackPath + "，耗时 " + (System.currentTimeMillis() - start) + "ms"
                 + "，读缓冲 " + bufferBytes(engine.source.format()) / 1024 + "KB");
@@ -113,15 +112,15 @@ public final class StreamingEngine implements AudioEngine {
             closeQuietly(opened);
             Diag.log("打开音频线失败 " + trackPath, e);
             // 说清楚问题在设备这一头，别让用户以为是文件坏了
-            throw new IOException("The audio output device could not be opened for " + format, e);
+            throw new UserFacingException("The audio output device could not be opened for " + format, e);
         }
     }
 
     @Override
-    public void play() {
+    public void play() throws IOException {
         synchronized (lock) {
             // 不能悄悄返回：调用方会以为已经在播，界面停在"播放中"却没有声音
-            if (closed || failed) throw new IllegalStateException("The audio output is no longer available");
+            if (closed || failed) throw new UserFacingException("The audio output is no longer available");
             halted = false;
             try {
                 // 先让线转起来：暂停后继续只是重新 start，线的缓冲与计数都不动
