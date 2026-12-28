@@ -109,7 +109,10 @@ final class FakeLine implements SourceDataLine {
         return blocked;
     }
 
-    /** 从现在起一个字节也不收，模拟设备失效：阻塞中的 write 立刻返回，之后的都返回 0，不抛异常 */
+    /**
+     * 从现在起一个字节也不收：阻塞中的 write 立刻返回，之后的都返回 0，不抛异常。
+     * 模拟的是设备失效后 write 返回而不写的那一种；一直阻塞的那一种，{@link #holdAt} 之后不放行就是。
+     */
     synchronized void refuse() {
         refusing = true;
         changed();
