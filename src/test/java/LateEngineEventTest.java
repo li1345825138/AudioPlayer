@@ -1,5 +1,3 @@
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 
 /**
@@ -27,7 +25,7 @@ public class LateEngineEventTest {
     private static void earlierRunFinishingLateIsIgnored() {
         Expect.section("同一首曲目的前一遍，停止并重播之后才报到的播完");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
+        RecordedNotices recorder = new RecordedNotices();
         PlaybackSession session = new PlaybackSession(engines, recorder);
         FakeEngine engine = stopAndReplay(session, engines, recorder);
 
@@ -46,7 +44,7 @@ public class LateEngineEventTest {
     private static void earlierRunFailingLateIsIgnored() {
         Expect.section("同一首曲目的前一遍，停止并重播之后才报到的中途失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
+        RecordedNotices recorder = new RecordedNotices();
         PlaybackSession session = new PlaybackSession(engines, recorder);
         FakeEngine engine = stopAndReplay(session, engines, recorder);
 
@@ -67,7 +65,7 @@ public class LateEngineEventTest {
     private static void failureInFlightDoesNotTouchTheReloadedTrack() {
         Expect.section("前一遍失败之后、报到之前就停止并重播");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
+        RecordedNotices recorder = new RecordedNotices();
         PlaybackSession session = new PlaybackSession(engines, recorder);
         session.play("a.wav");
         Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
@@ -86,7 +84,7 @@ public class LateEngineEventTest {
     private static void finishingWhilePausedStaysPaused() {
         Expect.section("暂停期间报到的播完");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
+        RecordedNotices recorder = new RecordedNotices();
         PlaybackSession session = new PlaybackSession(engines, recorder);
         FakeEngine engine = playToTheMiddle(session, engines, recorder);
         session.pause();
@@ -108,7 +106,7 @@ public class LateEngineEventTest {
     private static void eventsFromBeforeThePauseAreIgnoredAfterResuming() {
         Expect.section("暂停之前的事件，继续播放之后才报到");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
+        RecordedNotices recorder = new RecordedNotices();
         PlaybackSession session = new PlaybackSession(engines, recorder);
         FakeEngine engine = playToTheMiddle(session, engines, recorder);
         session.pause();
@@ -126,7 +124,7 @@ public class LateEngineEventTest {
     // ================= 小工具 =================
 
     /** 播起一首曲目，播到第 30 秒，总长 90 秒 */
-    private static FakeEngine playToTheMiddle(PlaybackSession session, FakeEngine.Factory engines, Recorder recorder) {
+    private static FakeEngine playToTheMiddle(PlaybackSession session, FakeEngine.Factory engines, RecordedNotices recorder) {
         engines.durationNext = 90_000;
         session.play("a.wav");
         Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
@@ -135,7 +133,7 @@ public class LateEngineEventTest {
     }
 
     /** 播起一首曲目，停止，再播同一首，直到后一遍已经在同一条引擎上播到第 30 秒 */
-    private static FakeEngine stopAndReplay(PlaybackSession session, FakeEngine.Factory engines, Recorder recorder) {
+    private static FakeEngine stopAndReplay(PlaybackSession session, FakeEngine.Factory engines, RecordedNotices recorder) {
         FakeEngine engine = playToTheMiddle(session, engines, recorder);
         session.stop();
         session.play("a.wav");
@@ -145,49 +143,8 @@ public class LateEngineEventTest {
         return engine;
     }
 
-    private static void reachTheMiddle(FakeEngine engine, Recorder recorder) {
+    private static void reachTheMiddle(FakeEngine engine, RecordedNotices recorder) {
         engine.setProgress(30_000, 90_000);
         Expect.isTrue(Await.until(() -> new Progress(30_000, 90_000).equals(recorder.lastProgress())), "播到中途");
-    }
-
-    /** 记下会话报出来的通知 */
-    private static final class Recorder implements PlaybackSession.Observer {
-
-        private final List<PlaybackState> states = Collections.synchronizedList(new ArrayList<>());
-
-        private final List<String> failures = Collections.synchronizedList(new ArrayList<>());
-
-        private volatile Progress lastProgress;
-
-        @Override
-        public void stateChanged(PlaybackState state) {
-            states.add(state);
-        }
-
-        @Override
-        public void progressChanged(Progress progress) {
-            lastProgress = progress;
-        }
-
-        @Override
-        public void playbackFailed(String trackPath, String reason) {
-            failures.add(trackPath + ": " + reason);
-        }
-
-        int count(PlaybackState state) {
-            synchronized (states) {
-                return Collections.frequency(states, state);
-            }
-        }
-
-        List<String> failures() {
-            synchronized (failures) {
-                return List.copyOf(failures);
-            }
-        }
-
-        Progress lastProgress() {
-            return lastProgress;
-        }
     }
 }

@@ -1,5 +1,3 @@
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 
@@ -28,7 +26,7 @@ public class SupersededLoadTest {
     private static void stoppedBeforeLoadingIsNeverLoaded() {
         Expect.section("排到装载之前已被停止");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        PlaybackSession session = new PlaybackSession(engines, new Recorder());
+        PlaybackSession session = new PlaybackSession(engines, new RecordedNotices());
 
         CountDownLatch gate = blockOnFirstLoad(session, engines);
         session.play("a.wav");
@@ -43,7 +41,7 @@ public class SupersededLoadTest {
     private static void onlyTheLastOfSeveralSwitchesIsLoaded() {
         Expect.section("连续切歌，每次都在前一次装载开始之前");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
+        RecordedNotices recorder = new RecordedNotices();
         PlaybackSession session = new PlaybackSession(engines, recorder);
 
         CountDownLatch gate = blockOnFirstLoad(session, engines);
@@ -67,7 +65,7 @@ public class SupersededLoadTest {
     private static void skippedUnopenableTrackIsNotAFailure() {
         Expect.section("被跳过的曲目是打不开的文件");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
+        RecordedNotices recorder = new RecordedNotices();
         // 替身工厂的装载失败只能按先后编排，这里要的是"凡是装载这个文件就失败"
         AudioEngineFactory brokenFile = trackPath -> {
             if (trackPath.equals("broken.mp3")) engines.loadFailureNext = "Unsupported format";
@@ -90,7 +88,7 @@ public class SupersededLoadTest {
     private static void stoppedAfterLoadingStartedIsClosedQuietly() {
         Expect.section("已经开始装载之后才停止");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
+        RecordedNotices recorder = new RecordedNotices();
         PlaybackSession session = new PlaybackSession(engines, recorder);
 
         CountDownLatch gate = blockOnFirstLoad(session, engines);
@@ -107,7 +105,7 @@ public class SupersededLoadTest {
     private static void pausedBeforeLoadingIsStillLoaded() {
         Expect.section("排到装载之前只是暂停");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        PlaybackSession session = new PlaybackSession(engines, new Recorder());
+        PlaybackSession session = new PlaybackSession(engines, new RecordedNotices());
 
         CountDownLatch gate = blockOnFirstLoad(session, engines);
         session.play("a.wav");
@@ -139,39 +137,5 @@ public class SupersededLoadTest {
     /** 最近装载出来的那一条引擎 */
     private static FakeEngine last(FakeEngine.Factory engines) {
         return engines.at(engines.count() - 1);
-    }
-
-    /** 记下会话报出来的状态与播放失败 */
-    private static final class Recorder implements PlaybackSession.Observer {
-
-        private final List<PlaybackState> states = Collections.synchronizedList(new ArrayList<>());
-
-        private final List<String> failures = Collections.synchronizedList(new ArrayList<>());
-
-        @Override
-        public void stateChanged(PlaybackState state) {
-            states.add(state);
-        }
-
-        @Override
-        public void progressChanged(Progress progress) {
-        }
-
-        @Override
-        public void playbackFailed(String trackPath, String reason) {
-            failures.add(trackPath + ": " + reason);
-        }
-
-        int count(PlaybackState state) {
-            synchronized (states) {
-                return Collections.frequency(states, state);
-            }
-        }
-
-        List<String> failures() {
-            synchronized (failures) {
-                return List.copyOf(failures);
-            }
-        }
     }
 }

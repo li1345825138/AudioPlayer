@@ -5,7 +5,6 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -128,7 +127,7 @@ public class EngineListenerTest {
     private static void sessionIgnoresTheEarlierRun(String variant, File track, FakeLine line) throws Exception {
         Expect.section("接上播放会话，前一遍迟到的播完，" + variant);
         LateReport late = new LateReport();
-        Notices notices = new Notices();
+        RecordedNotices notices = new RecordedNotices();
         PlaybackSession session = new PlaybackSession(path -> late.holdReportsOf(openOn(line, path)), notices);
 
         session.play(track.getPath());
@@ -143,11 +142,11 @@ public class EngineListenerTest {
         Expect.equal(session.state(), PlaybackState.Playing, "会话也仍是播放中，与引擎一致");
 
         line.release();
-        Expect.isTrue(await(notices.stoppedTwice), "后一遍自己播完，回到停止");
-        Expect.equal(notices.states, List.of(PlaybackState.Playing, PlaybackState.Stopped,
+        Expect.isTrue(Await.until(() -> notices.count(PlaybackState.Stopped) == 2), "后一遍自己播完，回到停止");
+        Expect.equal(notices.states(), List.of(PlaybackState.Playing, PlaybackState.Stopped,
                 PlaybackState.Playing, PlaybackState.Stopped), "停止只报了用户按下的与后一遍播完的");
         Expect.isTrue(Arrays.equals(line.writtenSinceFlush(), SampleTrack.pcm(track)), "后一遍从头到尾完整写出");
-        Expect.equal(notices.failures, List.of(), "没有播放失败提示");
+        Expect.equal(notices.failures(), List.of(), "没有播放失败提示");
         session.forget();
     }
 
@@ -202,30 +201,6 @@ public class EngineListenerTest {
                     listener.failed(cause);
                 }
             };
-        }
-    }
-
-    private static final class Notices implements PlaybackSession.Observer {
-
-        private final List<PlaybackState> states = new CopyOnWriteArrayList<>();
-
-        private final List<String> failures = new CopyOnWriteArrayList<>();
-
-        private final CountDownLatch stoppedTwice = new CountDownLatch(2);
-
-        @Override
-        public void stateChanged(PlaybackState state) {
-            states.add(state);
-            if (state == PlaybackState.Stopped) stoppedTwice.countDown();
-        }
-
-        @Override
-        public void progressChanged(Progress progress) {
-        }
-
-        @Override
-        public void playbackFailed(String trackPath, String reason) {
-            failures.add(reason);
         }
     }
 

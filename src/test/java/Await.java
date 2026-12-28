@@ -11,7 +11,7 @@ final class Await {
     /**
      * 等待的上限，只是防挂死：这些动作在引擎替身上都是毫秒级的。
      * 要短于 {@link FakeEngine.Factory#gate} 自己放行的 5 秒，否则等到的可能是闸门超时之后的结果。
-     * 接着真实引擎的等待另有上限，见 {@link FakeLine#WAIT_SECONDS}。
+     * 等音频线停住、等引擎上报的，另有上限 {@link FakeLine#WAIT_SECONDS}：引擎自己等播放线程退出就可能等满 2 秒。
      */
     static final long LIMIT_MS = 3000;
 
