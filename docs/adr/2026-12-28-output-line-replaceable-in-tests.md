@@ -30,3 +30,5 @@
 - **帧源也从这个入口传入**，所以测试可以在真实帧源外面包一层，数它被读了几次，或者让它抛异常。
 - 改播放循环时，先在替身上把要改的行为落成断言。
 - 替身要跟着引擎走：引擎以后若用到 `SourceDataLine` 的别的方法，替身会抛 `UnsupportedOperationException`，那时再照文档补上。
+
+**2026-12-28 更新**：监听者改为出声时传入（见 `2026-10-14-playback-session-seam.md`），入口随之变成 `StreamingEngine.openOn(帧源, 输出音频线)`。

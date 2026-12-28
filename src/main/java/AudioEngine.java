@@ -11,13 +11,16 @@ import java.io.IOException;
  * - {@link Listener} 只在引擎**自己**停下来时报：播完报 {@link Listener#finished()}，播到中途失败报
  *   {@link Listener#failed(Throwable)}，同一次停下只报其中一条。由 {@link #pause()} / {@link #close()} /
  *   {@link #rewind()} 引起的停止两条都不报，由实现自己把住。
+ * - 事件属于哪一次出声，由监听者区分：每次 {@link #play} 传入一个，此后停下就报给它，直到下一次 {@link #play}。
+ *   实现要在判定停下的同一次加锁里取出监听者，免得刚换上来的那一个收到前一次的事件。
+ *   {@link #seek} 与 {@link #rewind()} 不换监听者。
  *
  * @author li1345825138
  * @date 10/14/2026
  */
 public interface AudioEngine {
 
-    /** 引擎侧发生的事 */
+    /** 引擎侧发生的事。一个监听者只管一次出声 */
     interface Listener {
 
         /** 曲目自己播完了。引擎仍然可用，回零之后可以再播 */
@@ -32,9 +35,10 @@ public interface AudioEngine {
 
     /**
      * 从当前位置出声。首次播放与暂停后续播是同一个动作。
+     * @param listener 这一次出声的事件交给谁
      * @throws IOException 出不了声，与装载失败同一条约定：见 {@link AudioEngineFactory#create}
      */
-    void play() throws IOException;
+    void play(Listener listener) throws IOException;
 
     /** 暂停，保留播放位置 */
     void pause();
