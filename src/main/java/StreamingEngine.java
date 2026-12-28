@@ -265,7 +265,8 @@ public final class StreamingEngine implements AudioEngine {
                 if (!canSound()) return;
                 try {
                     read = source.read(buffer, 0, buffer.length);
-                    if (read < 0 && repeat) {
+                    // 总帧数为 0 的曲目没有内容可循环，回跳只会原地空转：开着 Repeat 也算自己播完
+                    if (read < 0 && repeat && source.frameCount() > 0) {
                         // 一轮播完：回跳第 0 帧，进度靠取余自然回零
                         source.seekFrame(0);
                         continue;

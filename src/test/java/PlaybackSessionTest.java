@@ -45,6 +45,9 @@ public class PlaybackSessionTest {
         endingNormallyIsNotAFailure();
         pauseDuringLoadDoesNotStartPlaying();
         engineFinishingEndsTheSession();
+        engineFinishingEndsTheSessionEvenWithRepeat();
+        oldTrackFinishingDuringLoadIsIgnored();
+        oldTrackFinishingAfterSwitchIsIgnored();
         stopKeepsTheEngine();
         resumeDoesNotRewind();
         togglePlayPause();
@@ -401,6 +404,73 @@ public class PlaybackSessionTest {
         session.play("a.wav");
         Expect.isTrue(waitUntil(() -> engines.at(0).count("play") == 2), "播完再播不必重新读盘");
         Expect.equal(engines.count(), 1, "播完再播不重新装载");
+    }
+
+    /** 总帧数为 0 的曲目没有内容可循环，引擎开着 Repeat 也会报播完。会话不能以为"在循环就不会播完" */
+    private static void engineFinishingEndsTheSessionEvenWithRepeat() {
+        Expect.section("开着 Repeat 时引擎报播完");
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        Recorder recorder = new Recorder();
+        PlaybackSession session = new PlaybackSession(engines, recorder);
+
+        session.play("empty.wav");
+        session.setRepeat(true);
+        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1
+                && engines.at(0).count("repeat=true") > 0), "播起来，Repeat 已传到引擎上");
+        engines.at(0).finish();
+
+        Expect.equal(session.state(), PlaybackState.Stopped, "回到停止");
+        Expect.isFalse(session.repeat(), "Repeat 随之取消");
+        Expect.equal(recorder.count(PlaybackState.Stopped), 1, "停止只报一次");
+        Expect.equal(recorder.failures(), List.of(), "没有内容不算播放失败");
+    }
+
+    /** 引擎在自己的线程上报播完，用户可能刚好抢先一步切了歌。这里新的一首还在装载 */
+    private static void oldTrackFinishingDuringLoadIsIgnored() {
+        Expect.section("切歌之后、新曲目装载途中才报到的播完");
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        Recorder recorder = new Recorder();
+        PlaybackSession session = new PlaybackSession(engines, recorder);
+
+        session.play("a.wav");
+        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+
+        CountDownLatch gate = new CountDownLatch(1);
+        engines.gate = gate;
+        session.play("b.wav");                       // 切歌，新的一首卡在装载上
+        Expect.isTrue(waitUntil(() -> engines.count() == 2), "新曲目开始装载");
+        engines.at(0).finish();
+        Expect.equal(session.state(), PlaybackState.Playing, "旧曲目播完不能把新曲目打回停止");
+
+        gate.countDown();
+        Expect.isTrue(waitUntil(() -> engines.at(1).count("play") == 1), "新曲目照常装载完并出声");
+        Expect.equal(engines.at(1).count("close"), 0, "新曲目的引擎不能被当成已取代的关掉");
+        Expect.equal(recorder.count(PlaybackState.Stopped), 0, "界面从没收到过停止");
+    }
+
+    /** 同上，新的一首已经在播 */
+    private static void oldTrackFinishingAfterSwitchIsIgnored() {
+        Expect.section("切歌之后、新曲目已经在播才报到的播完");
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        Recorder recorder = new Recorder();
+        PlaybackSession session = new PlaybackSession(engines, recorder);
+
+        session.play("a.wav");
+        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        session.play("b.wav");
+        Expect.isTrue(waitUntil(() -> engines.count() == 2 && engines.at(1).count("play") == 1), "切歌后新曲目出声");
+        engines.at(1).setProgress(30_000, 90_000);
+        Expect.isTrue(waitUntil(() -> new Progress(30_000, 90_000).equals(recorder.lastProgress())), "新曲目播到中途");
+
+        engines.at(0).finish();
+        sleep(SETTLE_MS);
+        Expect.equal(session.state(), PlaybackState.Playing, "旧曲目播完不能把新曲目打回停止");
+        Expect.equal(recorder.count(PlaybackState.Stopped), 0, "界面从没收到过停止");
+        Expect.equal(recorder.lastProgress(), new Progress(30_000, 90_000), "新曲目的进度不被归零");
+
+        engines.at(1).finish();
+        Expect.isTrue(waitUntil(() -> session.state() == PlaybackState.Stopped), "新曲目自己播完仍然回到停止");
+        Expect.equal(recorder.lastProgress(), new Progress(0, 90_000), "这时进度才归零");
     }
 
     private static void stopKeepsTheEngine() {
