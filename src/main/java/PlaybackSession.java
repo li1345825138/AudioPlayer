@@ -223,6 +223,10 @@ public final class PlaybackSession {
 
     /** 装载一首（开帧源与音频线）。要碰音频设备，所以整段都在命令线程上 */
     private void load(String trackPath, Object ticket) {
+        synchronized (lock) {
+            // 排队期间已被停止或切歌取代：不装载。连按切歌时，被跳过的那几首就不耽误最后选中的那一首
+            if (ticket != generation) return;
+        }
         AudioEngine created;
         EngineEvents events = new EngineEvents(trackPath);
         try {
