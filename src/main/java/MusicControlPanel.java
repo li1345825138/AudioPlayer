@@ -48,9 +48,6 @@ public class MusicControlPanel extends JPanel {
     private static final int CONTENT_RIGHT = DESIGN_WIDTH - CONTROL_PADDING;
     private static final int CONTENT_WIDTH = CONTENT_RIGHT - CONTENT_LEFT;
 
-    /** 曲库文件的扩展名。曲目名 = 文件名去掉末尾这一段 */
-    private static final String TRACK_EXTENSION = ".wav";
-
     private static final String PLACEHOLDER = "<== Select Music From Left Side First";
 
     /**
@@ -132,32 +129,41 @@ public class MusicControlPanel extends JPanel {
     }
 
     /**
-     * Return all wav format music file
-     * @return names of all the files that are WAV format, empty when there is none
+     * Return all tracks in the music directory, WAV and MP3 mixed, in directory listing order
+     * @return all the tracks, empty when there is none
      */
-    private List<String> getMusicList() {
+    private List<Track> getMusicList() {
         File musicFiles = new File(musicPath);
         if (!musicFiles.exists()) {
             musicFiles.mkdir();
             JOptionPane.showMessageDialog(this, "songs directory is not exists, auto create", "Warning", JOptionPane.WARNING_MESSAGE);
             return List.of();
         }
-        String[] musicNames = musicFiles.list((dir, name) -> name.endsWith(TRACK_EXTENSION));
+        String[] musicNames = musicFiles.list((dir, name) -> Track.isTrackFile(name));
         if (musicNames == null) return List.of();
-        // 只截末尾：曲目名里可能本来就带 .wav，全部替换掉就拼不回原来的文件了
-        return Arrays.stream(musicNames)
-                .map(name -> name.substring(0, name.length() - TRACK_EXTENSION.length()))
-                .toList();
+        return Track.listOf(Arrays.asList(musicNames));
     }
 
     /**
-     * 曲目名到文件路径。目录与 .wav 这个约定是曲库侧的知识，
+     * 曲目到文件路径。目录与文件名是曲库侧的知识，
      * 不往播放会话与音频引擎里带——它们只认路径。
-     * @param track 曲目名（不含扩展名）
+     * @param track 曲目
      * @return 曲目文件路径
      */
-    private String trackPath(String track) {
-        return musicPath + track + TRACK_EXTENSION;
+    private String trackPath(Track track) {
+        return musicPath + track.fileName();
+    }
+
+    /**
+     * 曲目文件路径换回曲目名，{@link #trackPath} 的反向。
+     * 不能从路径里截：重名的几条曲目名带扩展名，只有曲库知道。曲库里已经没有它时退回完整文件名
+     */
+    private String trackName(String trackPath) {
+        return model.getLibrary().stream()
+                .filter(track -> trackPath(track).equals(trackPath))
+                .map(Track::name)
+                .findFirst()
+                .orElseGet(() -> new File(trackPath).getName());
     }
 
     /**
@@ -178,7 +184,7 @@ public class MusicControlPanel extends JPanel {
     /** 左侧曲库列表：标题、自绘条目、细滚动条 */
     private void setUpMusicList() {
         this.defaultModule = new DefaultListModel<>();
-        List<String> tracks = getMusicList();
+        List<Track> tracks = getMusicList();
         applyLibrary(tracks);
 
         this.listPanel = new JPanel(null);
@@ -241,13 +247,13 @@ public class MusicControlPanel extends JPanel {
     }
 
     /** 把扫描到的曲库同时交给列表与模型，两边的索引必须一一对应 */
-    private void applyLibrary(List<String> tracks) {
-        this.defaultModule.addAll(tracks);
+    private void applyLibrary(List<Track> tracks) {
+        this.defaultModule.addAll(tracks.stream().map(Track::name).toList());
         this.model.setLibrary(tracks);
     }
 
     private void warnNoMusic() {
-        JOptionPane.showMessageDialog(this, "There is no wav music files on songs/ directory",
+        JOptionPane.showMessageDialog(this, "There are no WAV or MP3 files in the songs/ directory",
                 "Warning", JOptionPane.WARNING_MESSAGE);
     }
 
@@ -408,7 +414,7 @@ public class MusicControlPanel extends JPanel {
 
     /** 播放/暂停。按钮与空格键都走这里；曲目由面板给出（会话不认曲库） */
     private void togglePlayPause() {
-        String track = model.getSelectedTrack();
+        Track track = model.getSelectedTrack();
         if (track == null) return;
         playback.togglePlayPause(trackPath(track));
     }
@@ -461,11 +467,22 @@ public class MusicControlPanel extends JPanel {
                 renderProgress();
             });
         }
+
+        @Override
+        public void playbackFailed(String trackPath, String reason) {
+            // 回到停止那条通知先排进了队列，所以弹框出现时界面已经是停止态，曲目仍选中
+            SwingUtilities.invokeLater(() -> warnPlaybackFailed(trackName(trackPath), reason));
+        }
+    }
+
+    private void warnPlaybackFailed(String track, String reason) {
+        JOptionPane.showMessageDialog(this, "Cannot play \"" + track + "\"\n" + reason,
+                "Warning", JOptionPane.WARNING_MESSAGE);
     }
 
     /** 刷新曲库：重新扫描 songs/ 目录 */
     private void refreshMusicList() {
-        List<String> tracks = getMusicList();
+        List<Track> tracks = getMusicList();
 
         // 曲库变了，手上那一首可能已被删掉或换过内容：放掉它，下次播放重新读盘。
         // 刷新按钮在播放/暂停期间是禁用的，所以这时一定是停止态
@@ -523,8 +540,8 @@ public class MusicControlPanel extends JPanel {
 
     /** 标题行跟随选中曲目 */
     private void syncTitle() {
-        String track = model.getSelectedTrack();
-        this.selectMusicTitle.setText(track == null ? PLACEHOLDER : track);
+        Track track = model.getSelectedTrack();
+        this.selectMusicTitle.setText(track == null ? PLACEHOLDER : track.name());
     }
 
     /** 程序性同步列表选中项，不触发选中监听里的用户点击逻辑 */

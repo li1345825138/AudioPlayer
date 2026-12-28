@@ -42,6 +42,6 @@ public interface AudioEngine {
     /** 音频线还在、没关过、没失败过。关过的引擎再出声会抛异常，复用之前必须先问这一句 */
     boolean isUsable();
 
-    /** 释放音频线 */
+    /** 释放音频线。关闭失败由实现自己写诊断日志，不抛出，也不退出进程 */
     void close();
 }

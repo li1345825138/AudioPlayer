@@ -13,10 +13,14 @@ import java.util.List;
  */
 public class PlaybackModelTest {
 
-    private static PlaybackModel newModel(List<String> library) {
+    private static PlaybackModel newModel(List<String> names) {
         PlaybackModel model = new PlaybackModel();
-        model.setLibrary(library);
+        model.setLibrary(tracks(names));
         return model;
+    }
+
+    private static List<Track> tracks(List<String> names) {
+        return names.stream().map(name -> new Track(name + ".wav", name)).toList();
     }
 
     private static PlaybackModel newModel() {
@@ -50,7 +54,7 @@ public class PlaybackModelTest {
         Expect.equal(model.getTrackCount(), 3, "曲库数量");
         model.selectTrack(1);
         Expect.equal(model.getSelectedIndex(), 1, "选中索引");
-        Expect.equal(model.getSelectedTrack(), "B", "选中曲目名");
+        Expect.equal(model.getSelectedTrack().name(), "B", "选中曲目名");
         Expect.equal(model.getPositionMs(), 0L, "选中后进度归零");
 
         model.selectTrack(9);
@@ -128,7 +132,7 @@ public class PlaybackModelTest {
         model.selectTrack(2);
         model.setDurationMs(60_000);
 
-        model.setLibrary(List.of("X"));
+        model.setLibrary(tracks(List.of("X")));
 
         Expect.equal(model.getSelectedIndex(), -1, "切换曲库后清空选中");
         Expect.equal(model.getPositionMs(), 0L, "切换曲库后进度归零");

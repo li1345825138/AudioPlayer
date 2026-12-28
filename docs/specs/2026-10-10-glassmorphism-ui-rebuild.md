@@ -151,15 +151,14 @@
 - 进度换算：`seekTo(ms)` 的钳制（负值取 0、超长取总时长）、`getProgressPercent()` 的取整、`tick(positionMs)` 不覆盖正在 seek 的位置（该保护逻辑从现有 `isSeeking` 迁入模型）。
 - 切换曲库后选中与进度复位。
 
-**测试如何运行**：仓库现在零测试、零构建工具、零第三方依赖，本次也不引入 JUnit 或构建工具。做法是建立独立的测试源根，写一个极小的断言工具（累计失败数，末尾以非零退出码表示失败），测试类带 `main` 入口，用 `javac` / `java` 直接跑：
+**测试如何运行**：仓库现在零测试、零构建工具、零第三方依赖，本次也不引入 JUnit 或构建工具。做法是建立独立的测试源根，写一个极小的断言工具（累计失败数，末尾以非零退出码表示失败），测试类带 `main` 入口，用 `javac` / `java` 直接跑。这保持了"纯 JDK + 单个可分发 jar"的分发方式。
 
-```
-javac -encoding UTF-8 -d out src/*.java
-javac -encoding UTF-8 -cp out -d test-out test/*.java
-java -cp out:test-out PlaybackModelTest
-```
-
-这保持了"纯 JDK + 单个可分发 jar"的分发方式。
+> **2026-12-27 更新**：项目已改用 Maven，原先列在这里的 `javac` 命令随旧目录一起失效。断言套件仍是带 `main` 的独立程序，没有引入 JUnit。`mvn clean package` 会跑全部套件；单独跑一套用下面两条：
+>
+> ```
+> mvn test-compile
+> java -cp target/classes:target/test-classes PlaybackModelTest
+> ```
 
 **既有先例**：没有。本仓库此前不存在任何测试，本次是第一次建立测试源根与运行方式——因此断言工具要尽量小、无魔法，让下一个人一眼看懂怎么加用例。
 
@@ -311,3 +310,18 @@ java -cp out:test-out PlaybackModelTest
 - **面板的引擎来源是可注入的**：`MusicControlPanel(String, AudioEngineFactory)` 是包内构造器，预览与自检用它注入替身——渲染「播放中」现在必须真的把会话驱到播放中，不再能靠直接改模型糊过去。
 - **未能验证**：本机无音频设备，生产引擎仍只经编译与代码审读；播放路径需要宿主 Windows 按验收清单实测。<br>**2026-11-20 更新**：验收清单换成 `docs/verification/2026-11-20-streaming-engine.md`（流式引擎的重点变成 seek 不残留旧位置残响、暂停最长等一秒、大文件内存不涨）。
 - 交付物：`MusicThreadMonitorRunnable`（50 行，全部内容是「每 200ms 回调面板一次」）与面板里的 `LegacySession` 浅壳一并删除。
+
+---
+
+## 补记：目录与构建方式的变化（2026-12-27）
+
+项目已改用 Maven。除「测试如何运行」的命令外，上文保留成文时的写法，其中的旧路径与旧脚本现在对应到：
+
+| 上文写的 | 现在 |
+|---|---|
+| `src/` | `src/main/java/` |
+| `test/`、`tools/` | `src/test/java/` |
+| `build.sh` | 已删除，改用 `mvn clean package` |
+
+- 类名以 `Test` 结尾的断言套件由构建自动发现并运行，"进 `build.sh`"不再需要登记。`PaintBench` 与 `PreviewRenderer` 仍然只手动运行，不进 jar。
+- `prototype/render/` 里的预览图不随仓库提交，`mvn clean` 会删掉它们。重新生成的命令见 `README.md` 的「Build & Run」。
