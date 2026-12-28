@@ -6,7 +6,7 @@ import java.io.IOException;
  * 接口刻意只留下会话真正需要的东西。引擎侧那些容易背错的语义——「循环是播放动作不是设置项」、
  * 「暂停要等音频线停稳」、「关过的引擎不能再出声」——全部留在实现里，不进这里。
  *
- * 调用方与实现方共同要守的两条约定：
+ * 调用方与实现方共同要守的约定：
  * - 所有方法都不得在 EDT 上做耗时操作；{@link #pause()} 与 {@link #close()} 会等音频线停稳。
  * - {@link Listener} 只在引擎**自己**停下来时报：播完报 {@link Listener#finished()}，播到中途失败报
  *   {@link Listener#failed(Throwable)}，同一次停下只报其中一条。由 {@link #pause()} / {@link #close()} /
@@ -27,7 +27,7 @@ public interface AudioEngine {
         void finished();
 
         /**
-         * 播到中途无法继续，停下了（例如读盘失败）。报出来时 {@link #isUsable()} 已经是 false。
+         * 播到中途无法继续，停下了：读盘失败、输出设备失效，或任何没料到的异常。报出来时 {@link #isUsable()} 已经是 false。
          * @param cause 失败的原因，与装载失败同一条约定：见 {@link AudioEngineFactory#create}
          */
         void failed(Throwable cause);

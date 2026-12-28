@@ -238,7 +238,7 @@ class EngineRig implements AutoCloseable {
 
     // ================= 帧源 =================
 
-    /** 真实的帧源，外加数读取次数、按测试的要求抛出读盘失败 */
+    /** 真实的帧源，外加数读取次数、按测试的要求在读取时抛出异常 */
     private final class WatchedSource implements FrameSource {
 
         private final FrameSource source;
