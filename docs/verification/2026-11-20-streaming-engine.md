@@ -2,7 +2,7 @@
 
 背景：本机 WSL 没有音频设备（`AudioSystem.getMixerInfo()` 返回 0 个 mixer），输出线打不开。播放路径能验到的只有编译与 headless 断言（`WavFrameSourceTest` 118 项、`PlaybackSessionTest` 65 项、`PlaybackModelTest` 32 项、`PaintDifferentialTest` 19 项，均已通过）；声音行为、seek 手感、暂停竞态必须在宿主 Windows 上实测。
 
-构建：宿主 Git Bash 里跑 `./build.sh`（或 WSL 里构建后把 `AudioPlayer.jar` 拷到 Windows）。需要 JDK 25+，`songs/` 目录与 jar 同级。
+构建：宿主 Git Bash 里在项目根目录跑 `mvn clean package`（或 WSL 里构建后把 `AudioPlayer.jar` 拷到 Windows）。构建需要 JDK 25+ 与 Maven，运行需要 JRE 25+，`songs/` 目录与 jar 同级。
 
 ## 环境准备
 
@@ -53,7 +53,7 @@
 - [ ] 放一个被截断的 wav：同上，退出前日志有坏文件信息
 - [ ] 删除正在播放的文件后再点播放：走装载失败路径，界面不卡在"播放中"
 
-> 2026-12-27 更新：装载失败不再退出程序。以上三条现在都应弹出提示（写明曲目名与英文原因），关掉提示后界面处于停止态、曲目仍选中、程序继续运行；日志里对应的一行是"装载失败 ..."。
+> 2026-12-27 更新：装载失败不再退出程序。以上各条凡是装载失败，现在都应弹出提示（写明曲目名与原因），关掉提示后界面处于停止态、曲目仍选中、程序继续运行；日志里对应的一行是"装载失败 ..."。
 
 ## 诊断日志抽查
 

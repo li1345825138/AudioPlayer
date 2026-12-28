@@ -4,7 +4,6 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 内存里的音频引擎替身，接缝的测试侧适配器。
@@ -121,11 +120,11 @@ final class FakeEngine implements AudioEngine {
 
         final List<FakeEngine> created = Collections.synchronizedList(new ArrayList<>());
 
+        /** 每次装载请求打开的路径，按先后顺序。"选中的是不是那个文件"就看它 */
+        final List<String> requested = Collections.synchronizedList(new ArrayList<>());
+
         /** 装载闸门：不为 null 时每次装载都卡在这里，模拟"读盘要几秒" */
         volatile CountDownLatch gate;
-
-        /** 开始过几次装载，不论成败。装载失败的那一次不会进 created，"装载开始了没有"要看这个数 */
-        final AtomicInteger loads = new AtomicInteger();
 
         /** 下一次装载以这句话为原因失败，null 表示正常装载。有闸门时先卡在闸门上，放行之后才失败 */
         volatile String loadFailureNext;
@@ -141,10 +140,11 @@ final class FakeEngine implements AudioEngine {
 
         @Override
         public AudioEngine create(String trackPath, AudioEngine.Listener listener) throws IOException {
+            // 先把编排读走再登记请求：测试看到请求之后就可能去改闸门，不能影响这一次
             String loadFailure = loadFailureNext;
             loadFailureNext = null;
             CountDownLatch waiting = gate;
-            loads.incrementAndGet();
+            requested.add(trackPath);
             if (loadFailure != null) {
                 await(waiting);
                 throw new IOException(loadFailure);

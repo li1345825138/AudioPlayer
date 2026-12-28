@@ -155,7 +155,7 @@ public class PlaybackSessionTest {
         engines.gate = gate;
         engines.loadFailureNext = "Unsupported format";
         session.play("a.wav");                       // 装载卡住
-        Expect.isTrue(waitUntil(() -> engines.loads.get() == 1), "装载已经开始");
+        Expect.isTrue(waitUntil(() -> engines.requested.size() == 1), "装载已经开始");
 
         session.stop();
         gate.countDown();                            // 放行，装载这时才失败
@@ -174,7 +174,7 @@ public class PlaybackSessionTest {
         engines.gate = gate;
         engines.loadFailureNext = "Unsupported format";
         session.play("a.wav");                       // 装载卡住
-        Expect.isTrue(waitUntil(() -> engines.loads.get() == 1), "装载已经开始");
+        Expect.isTrue(waitUntil(() -> engines.requested.size() == 1), "装载已经开始");
 
         engines.gate = null;
         session.play("b.wav");                       // 期间被取代

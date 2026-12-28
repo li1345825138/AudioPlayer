@@ -22,6 +22,24 @@ ___
 * **Glassmorphism UI**: the whole panel is custom-painted from a single theme token object - see `docs/adr/2026-10-10-glassmorphism-theme-only.md` and `prototype/button-style-prototype.html`.
 * 播放是流式的：按帧读 wav、写进输出音频线，常驻内存只有约一秒的读缓冲，与曲目长度无关（32 分钟的大文件也能立刻开播），见 `docs/adr/2026-11-20-streaming-engine-behind-the-seam.md`。同一首停止后再播只回零，不重新打开音频线。
 
+## Build & Run
+___
+Building needs JDK 25 or newer and Maven. Run every command from the project root.
+
+* **Build**: `mvn clean package` compiles, runs all assertion suites and writes `AudioPlayer.jar` to the project root. Any failing suite aborts the build and no jar is produced. Keep the `clean`: without it, a failed build leaves the previous jar in place.
+* **Skip the assertions**: `mvn clean package -DskipTests`. Use this on a machine without a graphical environment, because `PaintDifferentialTest` has to open a window.
+* **Run**: needs JRE 25 or newer. Double-click the jar, or run `java -jar AudioPlayer.jar`. The program looks for `songs/` in the working directory, so keep that directory next to the jar and start it from there.
+* **Downloads stay in the project**: Maven puts plugins and dependencies in `.m2/` under the project root (set in `.mvn/maven.config`), not in the user-wide `~/.m2`. The first build needs network access.
+
+To regenerate the preview images of the panel (needs a graphical environment):
+
+```
+mvn test-compile
+java -cp target/classes:target/test-classes PreviewRenderer prototype/render
+```
+
+The PNG files go to `prototype/render/`, which git ignores and `mvn clean` deletes. The paint benchmark runs the same way: replace `PreviewRenderer prototype/render` with `PaintBench`. On Windows the class path separator is `;` and the class path must be quoted: `-cp "target/classes;target/test-classes"`.
+
 ## Known Issue
 ___
  * High usage of CPU (fixed)
@@ -41,5 +59,5 @@ ___
  * Modern progress bar UI with gradient track and glow thumb (√)
  * **Glassmorphism UI rebuild following `prototype/button-style-prototype.html` (√)**
  * **Previous / next track switching with wrap-around (√)**
- * **降低 CPU 与内存开销 (√ 2026-10-14)**: 绘制路径的对象复用、进度条精确重绘范围、列表悬停只重绘变化的两行、同曲音频复用。基准工具 `tools/PaintBench.java`，数字见 spec 的「性能优化」一节
+ * **降低 CPU 与内存开销 (√ 2026-10-14)**: 绘制路径的对象复用、进度条精确重绘范围、列表悬停只重绘变化的两行、同曲音频复用。基准工具 `src/test/java/PaintBench.java`，数字见 spec 的「性能优化」一节
  * More Feature(maybe)...

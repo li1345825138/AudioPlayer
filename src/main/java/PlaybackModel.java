@@ -1,4 +1,5 @@
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -13,7 +14,7 @@ import java.util.List;
 public class PlaybackModel {
 
     /** 曲库，有序 */
-    private List<String> library = new ArrayList<>();
+    private List<Track> library = new ArrayList<>();
 
     /** 选中曲目的索引，-1 表示未选中 */
     private int selectedIndex = -1;
@@ -29,12 +30,17 @@ public class PlaybackModel {
 
     /**
      * 替换曲库并清空选中与进度
-     * @param names 曲目名列表
+     * @param tracks 曲目列表
      */
-    public void setLibrary(List<String> names) {
-        this.library = new ArrayList<>(names);
+    public void setLibrary(List<Track> tracks) {
+        this.library = new ArrayList<>(tracks);
         this.selectedIndex = -1;
         clearProgress();
+    }
+
+    /** 当前曲库，有序，只读 */
+    public List<Track> getLibrary() {
+        return Collections.unmodifiableList(library);
     }
 
     public int getTrackCount() {
@@ -47,9 +53,9 @@ public class PlaybackModel {
 
     /**
      * 选中曲目
-     * @return 选中曲目名，未选中时为 null
+     * @return 选中曲目，未选中时为 null
      */
-    public String getSelectedTrack() {
+    public Track getSelectedTrack() {
         if (selectedIndex < 0 || selectedIndex >= library.size()) return null;
         return library.get(selectedIndex);
     }

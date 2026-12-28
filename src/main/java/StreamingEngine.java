@@ -9,7 +9,7 @@ import java.io.IOException;
 /**
  * 流式实现的音频引擎，接缝的生产侧适配器。
  *
- * {@link WavFrameSource} 顺序读帧，{@link SourceDataLine} 写满即阻塞形成天然背压，
+ * {@link FrameSource} 顺序读帧，{@link SourceDataLine} 写满即阻塞形成天然背压，
  * 常驻内存只有约一秒的读缓冲，与曲目总长无关——旧 Clip 实现会把整段 PCM 灌进堆
  * （本机那首 32 分钟的 wav 就是 320MB，装载要数秒）。
  *
@@ -52,8 +52,8 @@ public final class StreamingEngine implements AudioEngine {
     // 出声本身失败了。等待方靠它判定"再等也不会有声音"
     private volatile boolean failed;
 
-    // 按帧读取的 WAV 数据源，只在 lock 之后动
-    private final WavFrameSource source;
+    // 按帧读取的数据源，读取与跳转只在 lock 之后动
+    private final FrameSource source;
 
     // 输出音频线
     private final SourceDataLine line;
@@ -67,7 +67,7 @@ public final class StreamingEngine implements AudioEngine {
      */
     private long lineFrameOffset;
 
-    private StreamingEngine(WavFrameSource source, SourceDataLine line, AudioEngine.Listener listener) {
+    private StreamingEngine(FrameSource source, SourceDataLine line, AudioEngine.Listener listener) {
         this.source = source;
         this.line = line;
         this.listener = listener;
@@ -92,7 +92,7 @@ public final class StreamingEngine implements AudioEngine {
 
     /** 开帧源与音频线。帧源拿到而线拿不到时把帧源一起收掉，别留半个打开的文件 */
     private static StreamingEngine openLine(String trackPath, AudioEngine.Listener listener) throws IOException {
-        WavFrameSource opened = WavFrameSource.open(new File(trackPath));
+        FrameSource opened = FrameSource.open(new File(trackPath));
         AudioFormat format = opened.format();
         try {
             SourceDataLine line = AudioSystem.getSourceDataLine(format);
@@ -347,7 +347,7 @@ public final class StreamingEngine implements AudioEngine {
         }
     }
 
-    private static void closeQuietly(WavFrameSource opened) {
+    private static void closeQuietly(FrameSource opened) {
         try {
             opened.close();
         } catch (IOException ignored) {
