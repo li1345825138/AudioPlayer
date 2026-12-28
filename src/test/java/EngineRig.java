@@ -47,9 +47,13 @@ final class EngineRig implements AutoCloseable {
         void run(EngineRig rig) throws Exception;
     }
 
+    /** 有播放线程叫不停。引擎每次等它都要等满两秒的上限，剩下的场景全跑下来要好几分钟，不再跑 */
+    private static boolean stuck;
+
     /** 对音频线文档没有说死的每一种可能各跑一遍 */
     static void run(String name, Sample sample, Scenario scenario) {
         for (FakeLine.Unspecified unspecified : FakeLine.Unspecified.ALL) {
+            if (stuck) return;
             Expect.section(name + "，" + sample.name() + "，" + unspecified);
             try (EngineRig rig = new EngineRig(sample, unspecified)) {
                 scenario.run(rig);
@@ -115,9 +119,13 @@ final class EngineRig implements AutoCloseable {
         return reads;
     }
 
-    /** 播放线程起过，并且已经退出 */
-    boolean playerExited() {
-        return player != null && !player.isAlive();
+    /** 断言播放线程起过，并且已经退出。没有退出就结束整个套件 */
+    void expectPlayerExited(String when) {
+        boolean exited = player != null && !player.isAlive();
+        Expect.isTrue(exited, when + "，播放线程已经退出");
+        if (exited) return;
+        stuck = true;
+        throw new IllegalStateException("播放线程叫不停，后面的场景不再跑");
     }
 
     /** 断言内容逐字节一致。不一致时报出从哪里开始不同，不打印内容 */
@@ -130,7 +138,7 @@ final class EngineRig implements AutoCloseable {
     /** 先关闭引擎再数事件：关闭会等播放线程退出，之后不会再有新的 */
     void closeAndExpect(int finished, int failed) {
         engine.close();
-        Expect.isTrue(playerExited(), "关闭返回时播放线程已经退出");
+        expectPlayerExited("关闭返回时");
         Expect.equal(events.finishedCount(), finished, "上报自己播完的次数");
         Expect.equal(events.failures().size(), failed, "上报播到中途失败的次数");
     }

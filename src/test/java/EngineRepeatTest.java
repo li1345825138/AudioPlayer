@@ -57,7 +57,7 @@ public class EngineRepeatTest {
             rig.playTo(at);
             if (i == 1) rig.engine.setRepeat(true);
             rig.engine.pause();
-            if (!rig.playerExited()) throw new IllegalStateException("第 " + i + " 次暂停返回时播放线程还没有退出");
+            rig.expectPlayerExited("第 " + i + " 次暂停返回时");
             expected.add(sample.ms(at % total));
             readings.add(rig.positionMs());
         }

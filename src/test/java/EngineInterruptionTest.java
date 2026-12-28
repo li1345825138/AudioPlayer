@@ -60,7 +60,7 @@ public class EngineInterruptionTest {
             whilePlaying.add(rig.positionMs());
             rig.engine.pause();
             whilePaused.add(rig.positionMs());
-            if (!rig.playerExited()) throw new IllegalStateException("第 " + i + " 次暂停返回时播放线程还没有退出");
+            rig.expectPlayerExited("第 " + i + " 次暂停返回时");
         }
         Expect.isTrue(midWrite >= 12, "至少十二次暂停打断了写到一半的内容，实际 " + midWrite + " 次");
         Expect.equal(whilePlaying, expected, "每次停住时的进度");
@@ -91,7 +91,7 @@ public class EngineInterruptionTest {
             rig.line.holdAt(start + i * step);
             rig.play();
             paused.get(FakeLine.WAIT_SECONDS, TimeUnit.SECONDS);
-            Expect.isTrue(rig.playerExited(), "暂停返回时播放线程已经退出");
+            rig.expectPlayerExited("暂停返回时");
             Expect.equal(rig.positionMs(), sample.ms(start + i * step), "暂停之后的进度");
         }
         rig.play();
@@ -124,7 +124,7 @@ public class EngineInterruptionTest {
             Expect.equal(rig.positionMs(), targetMs, "跳转之后的进度");
             long from = rig.line.getLongFramePosition();
             if (paused) {
-                Expect.isTrue(rig.playerExited(), "暂停中跳转之后仍然没有播放线程");
+                rig.expectPlayerExited("暂停中跳转之后");
                 Expect.equal(rig.line.writtenSinceFlush().length, 0, "暂停中跳转不出声");
                 rig.play();
             }
@@ -147,7 +147,7 @@ public class EngineInterruptionTest {
         if (paused) rig.engine.pause();
         for (int pass = 1; pass <= 2; pass++) {
             rig.engine.rewind();
-            Expect.isTrue(rig.playerExited(), "回零返回时播放线程已经退出");
+            rig.expectPlayerExited("回零返回时");
             Expect.equal(rig.positionMs(), 0L, "回零之后的进度");
             Expect.equal(rig.line.writtenSinceFlush().length, 0, "回零之后不出声");
 
