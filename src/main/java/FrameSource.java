@@ -15,8 +15,10 @@ import java.util.Locale;
  *   进度读数在引擎的锁外取它们，可能正好撞上关闭。
  * - 其余方法不必加锁：读取在播放线程、跳转与关闭在命令线程，由引擎把它们错开。
  * - 从头读到末尾，读出的总帧数恰好等于 {@link #frameCount()}：进度与 Repeat 的取余都以它为准。
- * - 读盘失败抛 IOException，异常信息会原样显示给用户，用英文写；没到总帧数却读不出数据也算读盘失败，
- *   不能返回 -1，那会被当成正常播完。别让其它异常漏出去，播放线程只认这一种。
+ * - 读盘失败抛 IOException，没到总帧数却读不出数据也算，不能返回 -1，那会被当成正常播完。
+ *   别让其它异常漏出去，播放线程只认这一种。
+ * - 抛出的 IOException 一律是 {@link UnplayableTrackException}：信息会原样显示给用户，而系统给出的文字随系统语言变，
+ *   所以系统的读写错误要经 {@link UnplayableTrackException#from} 换过再抛。
  *
  * @author li1345825138
  * @date 12/27/2026
@@ -37,7 +39,7 @@ public interface FrameSource extends Closeable {
             case ".wav" -> WavFrameSource.open(file);
             case ".mp3" -> Mp3FrameSource.open(file);
             // 原因会展示给用户，界面文字是英文
-            default -> throw new IOException("Unsupported audio file type: " + name);
+            default -> throw new UnplayableTrackException("Unsupported audio file type: " + name);
         };
     }
 
