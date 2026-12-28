@@ -40,6 +40,16 @@ java -cp target/classes:target/test-classes PreviewRenderer prototype/render
 
 The PNG files go to `prototype/render/`, which git ignores and `mvn clean` deletes. The paint benchmark runs the same way: replace `PreviewRenderer prototype/render` with `PaintBench`. On Windows the class path separator is `;` and the class path must be quoted: `-cp "target/classes;target/test-classes"`.
 
+## Third-party Software
+___
+`AudioPlayer.jar` contains one third-party library, merged in unmodified:
+
+| Library | Version | License | Source code |
+| --- | --- | --- | --- |
+| JLayer (`com.github.umjammer:jlayer`), an MP3 decoder | 1.0.7 | GNU LGPL 2.1 | https://github.com/umjammer/jlayer/tree/1.0.7 |
+
+The full license text is in [`src/main/resources/META-INF/licenses/jlayer-LGPL-2.1.txt`](src/main/resources/META-INF/licenses/jlayer-LGPL-2.1.txt). The build also puts it in the jar, under `META-INF/licenses/`, so anyone who receives only the jar gets it too.
+
 ## Known Issue
 ___
  * High usage of CPU (fixed)
