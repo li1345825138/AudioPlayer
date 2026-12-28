@@ -8,8 +8,8 @@ import java.util.Objects;
 
 /**
  * MP3 帧索引：一个 MP3 文件里有什么、在哪里。
- * 把整个文件的 MP3 帧头扫一遍，不解码，得出音频格式、总帧数、总时长，
- * 以及每个 MP3 帧的位置与长度。时长由 MP3 帧数得出而不是由码率估算，所以可变码率同样准确。
+ * 把整个文件的 MP3 帧头扫一遍，不解码，得出音频格式、总帧数，
+ * 以及每个 MP3 帧的位置与长度。总帧数由 MP3 帧数得出而不是由码率估算，所以可变码率的时长同样准确。
  *
  * 「帧」指 PCM 采样帧，MP3 的压缩单位一律写作「MP3 帧」。
  *
@@ -20,9 +20,16 @@ import java.util.Objects;
  */
 public final class Mp3FrameIndex {
 
-    private final AudioFormat format;
+    /** MP3 帧头的字节数 */
+    static final int HEADER_BYTES = 4;
 
-    private final int framesPerMp3Frame;
+    /** MP3 帧头之后可以有的 CRC 的字节数 */
+    private static final int CRC_BYTES = 2;
+
+    /** 第一个音频 MP3 帧的 MP3 帧头，曲目的格式以它为准 */
+    private final Header first;
+
+    private final AudioFormat format;
 
     /** 每个 MP3 帧的文件偏移 */
     private final long[] offsets;
@@ -34,9 +41,9 @@ public final class Mp3FrameIndex {
     private final BitSet mismatched;
 
     private Mp3FrameIndex(Header first, long[] offsets, short[] lengths, BitSet mismatched) {
+        this.first = first;
         // 解码库交出的是 16 位有符号小端 PCM，采样率与声道数随文件
         this.format = new AudioFormat(first.sampleRate, 16, first.channels, true, false);
-        this.framesPerMp3Frame = first.frames();
         this.offsets = offsets;
         this.lengths = lengths;
         this.mismatched = mismatched;
@@ -62,12 +69,7 @@ public final class Mp3FrameIndex {
 
     /** 总帧数，恒等于 MP3 帧数 × 每个 MP3 帧的帧数 */
     public long frameCount() {
-        return (long) offsets.length * framesPerMp3Frame;
-    }
-
-    /** 总时长毫秒 */
-    public long durationMs() {
-        return Math.round(frameCount() * 1000.0 / format.getFrameRate());
+        return (long) offsets.length * framesPerMp3Frame();
     }
 
     /** 索引里的 MP3 帧数 */
@@ -77,7 +79,7 @@ public final class Mp3FrameIndex {
 
     /** 每个 MP3 帧解出的帧数：MPEG-1 为 1152，MPEG-2 / 2.5 为 576 */
     public int framesPerMp3Frame() {
-        return framesPerMp3Frame;
+        return first.frames();
     }
 
     /**
@@ -111,7 +113,29 @@ public final class Mp3FrameIndex {
      * @return MP3 帧的序号，从 0 起
      */
     public int mp3FrameAt(long frame) {
-        return (int) (Objects.checkIndex(frame, frameCount()) / framesPerMp3Frame);
+        return (int) (Objects.checkIndex(frame, frameCount()) / framesPerMp3Frame());
+    }
+
+    /**
+     * 要让某个 MP3 帧解出来与从头顺序解到它时一样，得从哪个 MP3 帧起解。
+     * Layer III 的 MP3 帧不独立：输出要与前一个的尾部重叠相加，主数据还可以放在前面的 MP3 帧里（比特储备）。
+     * 前者固定退 1 个（MPEG-1）或 2 个（MPEG-2 / 2.5）；后者按字节数算，低码率时一个 MP3 帧只有几字节
+     * 放主数据，要退几十个，所以不能取固定的个数。
+     * @param mp3Frame 想要解出来的 MP3 帧的序号，从 0 起
+     */
+    public int leadInStart(int mp3Frame) {
+        // CRC 一律按有来算：最多多退几个 MP3 帧，省得为了知道有没有再去读 MP3 帧头
+        int overhead = HEADER_BYTES + CRC_BYTES + first.sideInfoLength();
+        int overlapping = first.mpeg1 ? 1 : 2;
+        int reservoir = first.mpeg1 ? 511 : 255;
+        int start = mp3Frame;
+        while (start > 0 && (overlapping > 0 || reservoir > 0)) {
+            start--;
+            if (!matchesFormat(start)) continue;      // 不会喂给解码库
+            if (overlapping > 0) overlapping--;
+            else reservoir -= lengthOf(start) - overhead;
+        }
+        return start;
     }
 
     // ================= 扫描 =================
@@ -165,7 +189,7 @@ public final class Mp3FrameIndex {
             long position = skipId3v2();
             Header first = null;
             Header previous = null;     // 恰好在 position 处结束的那个 MP3 帧；正在重新同步时为 null
-            while (position + Header.BYTES <= end) {
+            while (position + HEADER_BYTES <= end) {
                 Header header = Header.parse(intAt(position));
                 // 已经有音频之后，不受支持的与非法的 MP3 帧头一样跳过；在那之前要认出来，好说明拒绝的原因
                 boolean real = header != null && (first == null || header.supported())
@@ -213,9 +237,9 @@ public final class Mp3FrameIndex {
          * 这一步必须在向后重新同步之前做，否则会在它的主数据里找出一堆假的 MP3 帧。
          */
         private boolean isFreeFormatStream(long position, Header header) throws IOException {
-            int shortest = Header.BYTES + header.sideInfoLength();
+            int shortest = HEADER_BYTES + header.sideInfoLength();
             int longest = header.bytesAt(MAX_FREE_FORMAT_KBPS) + 1;
-            for (int length = shortest; length <= longest && position + length + Header.BYTES <= end; length++) {
+            for (int length = shortest; length <= longest && position + length + HEADER_BYTES <= end; length++) {
                 if (isConfirmed(position, header, length, FIRST_SYNC_HEADERS)) return true;
             }
             return false;
@@ -229,7 +253,7 @@ public final class Mp3FrameIndex {
         private boolean isConfirmed(long position, Header header, int length, int needed) throws IOException {
             for (int i = 0; i < needed; i++) {
                 position += length;
-                if (position + Header.BYTES > end) return true;
+                if (position + HEADER_BYTES > end) return true;
                 Header next = Header.parse(intAt(position));
                 if (next == null || !next.sameFormat(header) || next.freeFormat() != header.freeFormat()) return false;
                 // 自由格式的各个 MP3 帧等长，只有填充位会让长度差 1 字节
@@ -244,8 +268,8 @@ public final class Mp3FrameIndex {
          * 它本身是合法的静音 MP3 帧，算进去会让曲目开头多出一段静音、总时长偏长。
          */
         private boolean isMetadataOnly(long position, Header header) throws IOException {
-            int xing = Header.BYTES + header.sideInfoLength();
-            int vbri = Header.BYTES + 32;
+            int xing = HEADER_BYTES + header.sideInfoLength();
+            int vbri = HEADER_BYTES + 32;
             if (header.length() >= xing + 4) {
                 int marker = intAt(position + xing);
                 if (marker == XING || marker == INFO) return true;
@@ -307,8 +331,6 @@ public final class Mp3FrameIndex {
      * @param kbps 码率，0 表示自由格式
      */
     private record Header(boolean mpeg1, int layer, int sampleRate, int channels, int kbps, boolean padded) {
-
-        static final int BYTES = 4;
 
         /** 码率表（kbps），第一维是 Layer，第二维是 MP3 帧头里的码率字段；字段为 15 非法，不在表里 */
         private static final int[][] KBPS_MPEG1 = {

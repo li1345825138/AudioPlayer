@@ -40,11 +40,12 @@ public class Mp3FrameIndexTest {
     private static void constantBitrate() throws IOException {
         Expect.section("固定码率");
         // MPEG-1 48kHz / 128kbps：每个 MP3 帧 384 字节、1152 帧、24ms
-        Mp3FrameIndex index = scan(SilentMp3.mp3Frames(125, 48000, 2, 128));
+        byte[] content = SilentMp3.mp3Frames(125, 48000, 2, 128);
+        Mp3FrameIndex index = scan(content);
         Expect.equal(index.mp3FrameCount(), 125, "MPEG-1 的 MP3 帧数");
         Expect.equal(index.framesPerMp3Frame(), 1152, "MPEG-1 每个 MP3 帧的帧数");
         Expect.equal(index.frameCount(), 144_000L, "MPEG-1 总帧数 = 125 × 1152");
-        Expect.equal(index.durationMs(), 3000L, "MPEG-1 总时长");
+        Expect.equal(durationMs(content), 3000L, "MPEG-1 总时长");
         Expect.equal(index.offsetOf(0), 0L, "第一个 MP3 帧在文件开头");
         Expect.equal(index.offsetOf(124), 47_616L, "最后一个 MP3 帧的位置 = 124 × 384");
         Expect.equal(index.lengthOf(124), 384, "MP3 帧的长度");
@@ -66,7 +67,8 @@ public class Mp3FrameIndexTest {
         };
         for (int[] row : rows) {
             String what = row[0] + "Hz / " + row[1] + " 声道 / " + row[2] + "kbps ";
-            Mp3FrameIndex index = scan(SilentMp3.mp3Frames(100, row[0], row[1], row[2]));
+            byte[] content = SilentMp3.mp3Frames(100, row[0], row[1], row[2]);
+            Mp3FrameIndex index = scan(content);
             AudioFormat format = index.format();
             Expect.equal(format.getSampleRate(), (float) row[0], what + "采样率");
             Expect.equal(format.getFrameRate(), (float) row[0], what + "帧率");
@@ -76,7 +78,7 @@ public class Mp3FrameIndexTest {
             Expect.equal(index.lengthOf(99), row[3], what + "MP3 帧的长度");
             Expect.equal(index.offsetOf(99), 99L * row[3], what + "MP3 帧的位置");
             Expect.equal(index.frameCount(), 100L * row[4], what + "总帧数");
-            Expect.equal(index.durationMs(), (long) row[5], what + "总时长");
+            Expect.equal(durationMs(content), (long) row[5], what + "总时长");
         }
 
         AudioFormat format = scan(SilentMp3.mp3Frames(3, 44100, 2, 128)).format();
@@ -93,11 +95,12 @@ public class Mp3FrameIndexTest {
                 SilentMp3.mp3Frame(44100, 2, 128),
                 SilentMp3.paddedMp3Frame(44100, 2, 128),
                 SilentMp3.mp3Frame(44100, 2, 320));
-        Mp3FrameIndex index = scan(SilentMp3.concat(group, group, group));
+        byte[] content = SilentMp3.concat(group, group, group);
+        Mp3FrameIndex index = scan(content);
 
         Expect.equal(index.mp3FrameCount(), 12, "MP3 帧数");
         Expect.equal(index.frameCount(), 13_824L, "总帧数 = 12 × 1152，与码率无关");
-        Expect.equal(index.durationMs(), 313L, "总时长");
+        Expect.equal(durationMs(content), 313L, "总时长");
         long[] offsets = {0, 104, 521, 939, 1983, 2087, 2504, 2922, 3966, 4070, 4487, 4905};
         int[] lengths = {104, 417, 418, 1044};
         for (int i = 0; i < 12; i++) {
@@ -156,9 +159,10 @@ public class Mp3FrameIndexTest {
 
     private static void trailingId3v1() throws IOException {
         Expect.section("尾部的 ID3v1");
-        Mp3FrameIndex index = scan(SilentMp3.concat(SilentMp3.mp3Frames(10, 48000, 2, 128), SilentMp3.id3v1()));
+        byte[] content = SilentMp3.concat(SilentMp3.mp3Frames(10, 48000, 2, 128), SilentMp3.id3v1());
+        Mp3FrameIndex index = scan(content);
         Expect.equal(index.mp3FrameCount(), 10, "标签不计入");
-        Expect.equal(index.durationMs(), 240L, "总时长不受标签影响");
+        Expect.equal(durationMs(content), 240L, "总时长不受标签影响");
 
         index = scan(SilentMp3.concat(SilentMp3.mp3Frame(48000, 2, 128), SilentMp3.id3v1()));
         Expect.equal(index.mp3FrameCount(), 1, "只有一个 MP3 帧加标签");
@@ -377,14 +381,29 @@ public class Mp3FrameIndexTest {
     // ================= 文件辅助 =================
 
     private static Mp3FrameIndex scan(byte[] content) throws IOException {
-        File file = File.createTempFile("mp3test", ".mp3");
-        file.deleteOnExit();
+        File file = writeTemp(content);
         try {
-            Files.write(file.toPath(), content);
             return Mp3FrameIndex.scan(file);
         } finally {
             Files.deleteIfExists(file.toPath());
         }
+    }
+
+    /** 总时长毫秒。索引只给出总帧数，换算成时长由帧源统一来做 */
+    private static long durationMs(byte[] content) throws IOException {
+        File file = writeTemp(content);
+        try (FrameSource source = FrameSource.open(file)) {
+            return source.durationMs();
+        } finally {
+            Files.deleteIfExists(file.toPath());
+        }
+    }
+
+    private static File writeTemp(byte[] content) throws IOException {
+        File file = File.createTempFile("mp3test", ".mp3");
+        file.deleteOnExit();
+        Files.write(file.toPath(), content);
+        return file;
     }
 
     /** 扫描被拒绝时的原因；没有被拒绝时返回 null */

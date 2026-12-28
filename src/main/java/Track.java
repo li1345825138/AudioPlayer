@@ -15,12 +15,9 @@ import java.util.stream.Collectors;
  */
 public record Track(String fileName, String name) {
 
-    /** 曲库收的扩展名，不区分大小写 */
-    private static final List<String> EXTENSIONS = List.of(".wav", ".mp3");
-
-    /** 这个文件名是不是曲库收的曲目 */
+    /** 这个文件名是不是曲库收的曲目。播得了的格式才收，有哪些由帧源那一侧说了算 */
     static boolean isTrackFile(String fileName) {
-        return EXTENSIONS.stream().anyMatch(extension -> endsWithIgnoreCase(fileName, extension));
+        return FrameSource.supports(fileName);
     }
 
     /**
@@ -42,9 +39,5 @@ public record Track(String fileName, String name) {
     /** 只截末尾那一段：文件名中间可能本来就带 .wav 或 .mp3，那是曲目名的一部分 */
     private static String withoutExtension(String fileName) {
         return fileName.substring(0, fileName.lastIndexOf('.'));
-    }
-
-    private static boolean endsWithIgnoreCase(String text, String suffix) {
-        return text.regionMatches(true, text.length() - suffix.length(), suffix, 0, suffix.length());
     }
 }

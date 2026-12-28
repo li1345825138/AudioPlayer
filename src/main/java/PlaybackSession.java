@@ -242,7 +242,7 @@ public final class PlaybackSession {
             if (!superseded) {
                 engine = created;
                 engineTrack = trackPath;
-                events.source = created;
+                events.ownEngine = created;
             }
         }
         if (superseded) {
@@ -287,7 +287,7 @@ public final class PlaybackSession {
         private final String trackPath;
 
         /** 装载完成、留在手上之后才填。由 lock 守护 */
-        private AudioEngine source;
+        private AudioEngine ownEngine;
 
         EngineEvents(String trackPath) {
             this.trackPath = trackPath;
@@ -319,7 +319,7 @@ public final class PlaybackSession {
 
         /** 报事的这条引擎是否还是手上那一条。调用方需持有 lock */
         private boolean isCurrentEngine() {
-            return source != null && source == engine;
+            return ownEngine != null && ownEngine == engine;
         }
     }
 
