@@ -35,6 +35,7 @@ public interface FrameSource extends Closeable {
         String extension = dot < 0 ? "" : name.substring(dot).toLowerCase(Locale.ROOT);
         return switch (extension) {
             case ".wav" -> WavFrameSource.open(file);
+            case ".mp3" -> Mp3FrameSource.open(file);
             // 原因会展示给用户，界面文字是英文
             default -> throw new IOException("Unsupported audio file type: " + name);
         };

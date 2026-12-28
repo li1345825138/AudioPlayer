@@ -74,7 +74,8 @@ public final class StreamingEngine implements AudioEngine {
     }
 
     /**
-     * 打开曲目并准备好音频线。只解析头部，不读音频数据，耗时以毫秒计。
+     * 打开曲目并准备好音频线。只解析头部、不解码：WAV 只读几十字节；MP3 要把整个文件的帧头扫一遍，
+     * 耗时与文件大小成正比，几 MB 的文件仍以毫秒计。
      * @param trackPath 曲目文件路径
      * @param listener 引擎侧事件（自己播完 / 出错停下）的去处
      * @return 已经装载好的引擎
