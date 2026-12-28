@@ -671,7 +671,7 @@ public class PlaybackLoopFailureTest {
         }
 
         @Override
-        public void seekFrame(long frame) throws IOException {
+        public void seekFrame(long frame) {
             real.seekFrame(frame);
         }
 
