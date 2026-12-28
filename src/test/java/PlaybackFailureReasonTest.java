@@ -141,9 +141,9 @@ public class PlaybackFailureReasonTest {
     /** 让一首曲目在这个阶段因这个异常失败，返回通知里给用户看的原因；一直没有通知则为 null */
     private static String reasonShown(Stage stage, Throwable cause) throws Exception {
         CompletableFuture<FakeEngine> loaded = new CompletableFuture<>();
-        Notices notices = play("a.wav", (trackPath, listener) -> {
+        Notices notices = play("a.wav", trackPath -> {
             if (stage == Stage.装载) FakeEngine.<RuntimeException>throwAny(cause);
-            FakeEngine engine = new FakeEngine(trackPath, listener);
+            FakeEngine engine = new FakeEngine(trackPath);
             if (stage == Stage.出声) engine.setPlayFailure(cause);
             loaded.complete(engine);
             return engine;

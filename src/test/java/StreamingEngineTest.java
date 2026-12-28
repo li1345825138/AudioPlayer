@@ -24,10 +24,10 @@ public class StreamingEngineTest {
         FakeLine line = new FakeLine();
         RecordedEvents events = new RecordedEvents();
         FrameSource source = FrameSource.open(track);
-        StreamingEngine engine = StreamingEngine.openOn(source, line, events);
+        StreamingEngine engine = StreamingEngine.openOn(source, line);
         try {
             line.holdAt(0);
-            engine.play();
+            engine.play(events);
             Expect.isTrue(line.awaitBlocked(), "音频线写满后，引擎停下来等");
             Expect.equal(line.written().length, line.getBufferSize(), "等的时候恰好写满一个缓冲");
 
