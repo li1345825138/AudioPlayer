@@ -17,7 +17,7 @@
 
 ### 构建
 
-一条 Maven 命令完成编译、断言、打包，产物是项目根目录下的 `AudioPlayer.jar`。具体命令以被测提交的 `README.md` 构建说明为准。在 Windows 或 WSL 里构建都可以，jar 是同一个；运行它的 Windows 需要 Java 25 或更高版本。
+在项目根目录执行 `mvn clean package`（需要 JDK 25 与 Maven），一条命令完成编译、断言、打包，产物是项目根目录下的 `AudioPlayer.jar`。`clean` 不能省：少了它，断言失败时根目录会留着上一次的旧 jar。命令日后若有变化，以 `README.md` 的构建说明为准。在 Windows 或 WSL 里构建都可以，jar 是同一个；运行它的 Windows 需要 Java 25 或更高版本。
 
 ### 验收目录
 
