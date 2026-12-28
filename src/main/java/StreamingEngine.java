@@ -18,7 +18,7 @@ import java.nio.ByteBuffer;
  * {@link #seek(long)} / {@link #rewind()} 会先让那根线程退出再动音频线，
  * 出声期间不会有第二个写者。
  *
- * 任何失败都不退出进程：装载失败把原因抛给调用方，关闭失败只写诊断日志。
+ * 任何失败都不退出进程：装载失败把原因抛给调用方，播到中途失败报给监听者，关闭失败只写诊断日志。
  *
  * @author li1345825138
  * @date 11/20/2026
@@ -45,6 +45,12 @@ public final class StreamingEngine implements AudioEngine {
 
     // 播放循环此刻不该出声。暂停、seek、回零、关流都用它让循环在下一轮退出
     private volatile boolean halted;
+
+    /**
+     * 播放循环被要求停下过几次，写线返回之后靠它辨认这期间有没有人打断。只看 halted 不够：
+     * 等播放线程退出是有上限的，等不及的话，打断它的人会先放行，等它回来时 halted 已经又是 false。只在 lock 之后动。
+     */
+    private int halts;
 
     // 音频线是否已经关闭，用来让关闭动作可重复调用
     private volatile boolean closed;
@@ -146,7 +152,7 @@ public final class StreamingEngine implements AudioEngine {
     /** 播放线程不在跑就起一根，保证同一时刻最多一个写者。调用方需持有 lock */
     private void ensurePlayer() {
         if (player == null || !player.isAlive()) {
-            player = Thread.ofVirtual().name("audioplayer-engine").start(this::pump);
+            player = Thread.ofVirtual().name("audioplayer-engine").start(this::runPlayer);
         }
     }
 
@@ -154,7 +160,7 @@ public final class StreamingEngine implements AudioEngine {
     public void pause() {
         synchronized (lock) {
             if (closed) return;
-            halted = true;
+            halt();
             playing = false;
         }
         // stop() 让阻塞中的 write / drain 立即返回，播放循环下一轮看到 halted 就退出，没写完的留给下一次 play()
@@ -166,7 +172,7 @@ public final class StreamingEngine implements AudioEngine {
     public void rewind() {
         synchronized (lock) {
             if (closed) return;
-            halted = true;
+            halt();
             playing = false;
         }
         stopPlayer();
@@ -186,7 +192,7 @@ public final class StreamingEngine implements AudioEngine {
             if (closed || failed) return;
             targetFrame = source.frameForMs(positionMs);
             // halted 只让播放循环退出，对外状态不变——这是"跳转"，不是"暂停"
-            halted = true;
+            halt();
         }
         stopPlayer();
         synchronized (lock) {
@@ -241,7 +247,7 @@ public final class StreamingEngine implements AudioEngine {
             // 幂等：被取代的启动与取而代之的停止可能都会来关同一个引擎
             if (this.closed) return;
             this.closed = true;
-            this.halted = true;
+            halt();
             this.playing = false;
         }
         try {
@@ -258,60 +264,65 @@ public final class StreamingEngine implements AudioEngine {
         }
     }
 
+    /** 播放线程从头到尾做的事。播到中途失败只从这里上报：播放循环里不论哪一步抛出异常，都到这里来 */
+    private void runPlayer() {
+        try {
+            pump();
+        } catch (Throwable t) {
+            AudioEngine.Listener reporting;
+            synchronized (lock) {
+                // 有人正要它停下，就不算它自己停的（线被关掉时写线也会抛异常）。
+                // 真坏了的话，下次出声还会再碰到
+                if (!canSound()) {
+                    Diag.log("播放循环已被要求停下，这个异常不上报", t);
+                    return;
+                }
+                fail(t);
+                reporting = listener;
+            }
+            reporting.failed(t);
+        }
+    }
+
     /**
      * 播放循环：读帧 → 写线。写满阻塞在 write 内部，锁不在它手上，
      * 所以暂停/跳转/关流随时能接管；缓冲只有一秒音频，最长等这一秒。
      */
-    private void pump() {
+    private void pump() throws IOException {
         while (true) {
             int from;
             int length;
-            IOException broken = null;
-            AudioEngine.Listener reporting = null;
+            int haltsBefore;
             synchronized (lock) {
                 if (!canSound()) return;
-                try {
-                    // 上一块写完了才读新的：被暂停打断的那一块先补上，一帧不丢
-                    if (!unwritten.hasRemaining()) {
-                        int read = source.read(unwritten.array(), 0, unwritten.capacity());
-                        // 总帧数为 0 的曲目没有内容可循环，回跳只会原地空转：开着 Repeat 也算自己播完
-                        if (read < 0 && repeat && source.frameCount() > 0) {
-                            // 一轮播完：回跳第 0 帧，进度靠取余自然回零
-                            source.seekFrame(0);
-                            continue;
-                        }
-                        unwritten.clear().limit(Math.max(read, 0));
+                // 上一块写完了才读新的：被暂停打断的那一块先补上，一帧不丢
+                if (!unwritten.hasRemaining()) {
+                    int read = source.read(unwritten.array(), 0, unwritten.capacity());
+                    // 总帧数为 0 的曲目没有内容可循环，回跳只会原地空转：开着 Repeat 也算自己播完
+                    if (read < 0 && repeat && source.frameCount() > 0) {
+                        // 一轮播完：回跳第 0 帧，进度靠取余自然回零
+                        source.seekFrame(0);
+                        continue;
                     }
-                } catch (IOException e) {
-                    // 读盘坏了就没有声音可出：收成停止，出了锁再报给会话，别让它被当成播完
-                    Diag.log("播放循环读帧失败", e);
-                    fail(e);
-                    broken = e;
-                    reporting = listener;
+                    unwritten.clear().limit(Math.max(read, 0));
                 }
                 from = unwritten.position();
                 length = unwritten.remaining();
-            }
-            if (broken != null) {
-                reporting.failed(broken);
-                return;
+                haltsBefore = halts;
             }
             if (length == 0) {
                 // 没有剩下的，也读不出新的：到末尾了
                 finishNaturally();
                 return;
             }
-            int written;
-            try {
-                // 写到一半被停线打断时提前返回，返回值才是真正写进去的字节数
-                written = this.line.write(unwritten.array(), from, length);
-            } catch (IllegalStateException e) {
-                // 线被关掉了，没有声音可出，也不必再报状态
-                return;
-            }
+            // 写到一半被停线打断时提前返回，返回值才是真正写进去的字节数
+            int written = this.line.write(unwritten.array(), from, length);
             synchronized (lock) {
-                // 没人打断却一点也写不进去，是音频线自己坏了：丢掉这一块往下走，留着会在原地空转
-                if (written <= 0 && canSound()) written = length;
+                // 一点也没写进去，要么是被打断了，要么是输出设备失效。打断的人都是先在锁里 halt() 再停线，
+                // 所以被打断的这时一定看得到。没人打断就是失效：留着这一块会原地空转，丢掉会被当成自己播完
+                if (written <= 0 && halts == haltsBefore) {
+                    throw new UserFacingException("The audio output device stopped working");
+                }
                 // 等不及这根线程退出就跳转的话，这一段已经被丢弃（limit 为 0），不能再往前推
                 unwritten.position(Math.min(from + written, unwritten.limit()));
             }
@@ -320,11 +331,8 @@ public final class StreamingEngine implements AudioEngine {
 
     /** 曲目自然播完：排空缓冲里的尾音，再把状态收成停止并报给会话 */
     private void finishNaturally() {
-        try {
-            // drain 会等缓冲播完；pause / close 调 stop() 会让它立即返回
-            this.line.drain();
-        } catch (IllegalStateException ignored) {
-        }
+        // drain 会等缓冲播完；pause / close 调 stop() 会让它立即返回
+        this.line.drain();
         AudioEngine.Listener reporting;
         synchronized (lock) {
             // 暂停/停止/关流引起的停止不算，别把界面打回停止态
@@ -333,6 +341,12 @@ public final class StreamingEngine implements AudioEngine {
             reporting = listener;
         }
         reporting.finished();
+    }
+
+    /** 要求播放循环停下。之后还要停线，才能叫醒阻塞中的 write；先后不能反过来，见 {@link #pump}。调用方需持有 lock */
+    private void halt() {
+        halted = true;
+        halts++;
     }
 
     /** 播放循环是否还该出声。关闭与出声失败都会把 playing 一并收掉，不必另查。调用方需持有 lock */
