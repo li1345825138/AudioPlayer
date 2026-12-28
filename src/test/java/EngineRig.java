@@ -6,7 +6,7 @@ import java.util.Arrays;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 引擎回归断言共用的一套装配：真实的引擎与帧源，接在 {@link FakeLine} 上，一个场景用一套。
+ * 引擎断言共用的一套装配：真实的引擎与帧源，接在 {@link FakeLine} 上，一个场景用一套。
  * 引擎怎么装好、怎么出声只写在这里，接口变了只改这一处。
  *
  * @author li1345825138
@@ -19,6 +19,7 @@ final class EngineRig implements AutoCloseable {
 
     final Sample sample;
     final FakeLine line;
+    final FrameSource source;
     final RecordedEvents events = new RecordedEvents();
     final StreamingEngine engine;
 
@@ -30,7 +31,7 @@ final class EngineRig implements AutoCloseable {
 
     private final AtomicReference<Runnable> beforeNextWrite = new AtomicReference<>();
 
-    private EngineRig(Sample sample, FakeLine.Unspecified unspecified) throws Exception {
+    EngineRig(Sample sample, FakeLine.Unspecified unspecified) throws Exception {
         this.sample = sample;
         this.line = new FakeLine(unspecified);
         line.beforeWrite(() -> {
@@ -38,7 +39,8 @@ final class EngineRig implements AutoCloseable {
             Runnable action = beforeNextWrite.getAndSet(null);
             if (action != null) action.run();
         });
-        this.engine = StreamingEngine.openOn(new WatchedSource(FrameSource.open(sample.file())), line);
+        this.source = new WatchedSource(FrameSource.open(sample.file()));
+        this.engine = StreamingEngine.openOn(source, line);
     }
 
     /** 一个场景。中途抛出异常只算这个场景失败，其余的照跑 */
@@ -69,21 +71,34 @@ final class EngineRig implements AutoCloseable {
         engine.play(events);
     }
 
-    /** 出声，等音频线走到这一帧停住（按音频线的位置计），引擎写满了等在那里 */
-    void playTo(long linePosition) throws Exception {
+    /**
+     * 出声，等音频线走到这一帧停住（按音频线的位置计），引擎写满了等在那里。
+     * @return 等满上限也没有停住时为 false。停住本身要算一条断言时用它，不算的用 {@link #playTo}
+     */
+    boolean playsTo(long linePosition) throws Exception {
+        return playsTo(linePosition, events);
+    }
+
+    /** 同上，这一次出声的事件交给指定的监听者，不记在 {@link #events} 里 */
+    boolean playsTo(long linePosition, AudioEngine.Listener listener) throws Exception {
         line.holdAt(linePosition);
-        play();
-        awaitHeld();
+        engine.play(listener);
+        return line.awaitBlocked();
+    }
+
+    /** 出声，等音频线走到这一帧停住。没有停住就抛出，不算断言 */
+    void playTo(long linePosition) throws Exception {
+        requireHeld(playsTo(linePosition));
     }
 
     /** 已经在播：放行到这一帧再停住 */
     void advanceTo(long linePosition) throws Exception {
         line.holdAt(linePosition);
-        awaitHeld();
+        requireHeld(line.awaitBlocked());
     }
 
-    private void awaitHeld() throws InterruptedException {
-        if (line.awaitBlocked()) return;
+    private void requireHeld(boolean held) {
+        if (held) return;
         throw new IllegalStateException("引擎没有写满音频线后停下来等：写出 " + line.written().length + " 字节，上报自己播完 "
                 + events.finishedCount() + " 次、播到中途失败 " + events.failures().size() + " 次");
     }
