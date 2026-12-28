@@ -1,44 +1,55 @@
 import javax.sound.sampled.AudioFormat;
+import javax.sound.sampled.SourceDataLine;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * 引擎回归断言共用的一套装配：真实的引擎与帧源，接在 {@link FakeLine} 上，一个场景用一套。
+ * 引擎断言共用的一套装配：真实的引擎与帧源，接在 {@link FakeLine} 上，一个场景用一套。
  * 引擎怎么装好、怎么出声只写在这里，接口变了只改这一处。
  *
  * @author li1345825138
  * @date 12/28/2026
  */
-final class EngineRig implements AutoCloseable {
+class EngineRig implements AutoCloseable {
 
     /** 帧源至多被读这么多次，远超任何一个场景的需要。播放循环空转时到此为止，不让它拖住构建或写满内存 */
     private static final int MAX_READS = 1000;
 
     final Sample sample;
     final FakeLine line;
+    final FrameSource source;
     final RecordedEvents events = new RecordedEvents();
     final StreamingEngine engine;
 
-    private volatile int reads;
-    private volatile IOException readFailure;
+    private final AtomicInteger reads = new AtomicInteger();
+    private volatile int failingFrom;
+    private volatile Throwable readFailure;
 
     /** 最近一根读帧源或写音频线的线程，也就是最近一根播放线程 */
-    private volatile Thread player;
+    volatile Thread player;
 
     private final AtomicReference<Runnable> beforeNextWrite = new AtomicReference<>();
 
-    private EngineRig(Sample sample, FakeLine.Unspecified unspecified) throws Exception {
+    EngineRig(Sample sample, FakeLine.Unspecified unspecified) throws Exception {
+        FakeLine line = new FakeLine(unspecified);
+        this(sample, line, line);
+    }
+
+    /** @param seenByEngine 引擎拿到的音频线：line 本身，或者在它外面又包了一层、最后仍落到它上面的 */
+    EngineRig(Sample sample, FakeLine line, SourceDataLine seenByEngine) throws Exception {
         this.sample = sample;
-        this.line = new FakeLine(unspecified);
+        this.line = line;
         line.beforeWrite(() -> {
             player = Thread.currentThread();
             Runnable action = beforeNextWrite.getAndSet(null);
             if (action != null) action.run();
         });
-        this.engine = StreamingEngine.openOn(new WatchedSource(FrameSource.open(sample.file())), line);
+        this.source = new WatchedSource(FrameSource.open(sample.file()));
+        this.engine = StreamingEngine.openOn(source, seenByEngine);
     }
 
     /** 一个场景。中途抛出异常只算这个场景失败，其余的照跑 */
@@ -69,21 +80,34 @@ final class EngineRig implements AutoCloseable {
         engine.play(events);
     }
 
-    /** 出声，等音频线走到这一帧停住（按音频线的位置计），引擎写满了等在那里 */
-    void playTo(long linePosition) throws Exception {
+    /**
+     * 出声，等音频线走到这一帧停住（按音频线的位置计），引擎写满了等在那里。
+     * @return 等满上限也没有停住时为 false。停住本身要算一条断言时用它，不算的用 {@link #playTo}
+     */
+    boolean playsTo(long linePosition) throws Exception {
+        return playsTo(linePosition, events);
+    }
+
+    /** 同上，这一次出声的事件交给指定的监听者，不记在 {@link #events} 里 */
+    boolean playsTo(long linePosition, AudioEngine.Listener listener) throws Exception {
         line.holdAt(linePosition);
-        play();
-        awaitHeld();
+        engine.play(listener);
+        return line.awaitBlocked();
+    }
+
+    /** 出声，等音频线走到这一帧停住。没有停住就抛出，不算断言 */
+    void playTo(long linePosition) throws Exception {
+        requireHeld(playsTo(linePosition));
     }
 
     /** 已经在播：放行到这一帧再停住 */
     void advanceTo(long linePosition) throws Exception {
         line.holdAt(linePosition);
-        awaitHeld();
+        requireHeld(line.awaitBlocked());
     }
 
-    private void awaitHeld() throws InterruptedException {
-        if (line.awaitBlocked()) return;
+    private void requireHeld(boolean held) {
+        if (held) return;
         throw new IllegalStateException("引擎没有写满音频线后停下来等：写出 " + line.written().length + " 字节，上报自己播完 "
                 + events.finishedCount() + " 次、播到中途失败 " + events.failures().size() + " 次");
     }
@@ -104,7 +128,13 @@ final class EngineRig implements AutoCloseable {
     }
 
     /** 从现在起帧源一读就抛出它 */
-    void failReads(IOException cause) {
+    void failReads(Throwable cause) {
+        failReadsFrom(1, cause);
+    }
+
+    /** 从第几次读取起（从 1 数）帧源一读就抛出它，不管接口有没有声明这一种 */
+    void failReadsFrom(int nth, Throwable cause) {
+        failingFrom = nth;
         readFailure = cause;
     }
 
@@ -116,7 +146,7 @@ final class EngineRig implements AutoCloseable {
 
     /** 帧源被引擎读了几次 */
     int reads() {
-        return reads;
+        return reads.get();
     }
 
     /** 断言播放线程起过，并且已经退出。没有退出就结束整个套件 */
@@ -157,14 +187,16 @@ final class EngineRig implements AutoCloseable {
     record Sample(String name, File file, AudioFormat audioFormat, byte[] pcm) {
 
         static Sample wav(int frames) throws IOException {
-            return of("WAV", SampleTrack.wav(frames));
+            return of(SampleTrack.wav(frames));
         }
 
         static Sample mp3(int mp3Frames) throws IOException {
-            return of("MP3", SampleTrack.mp3(mp3Frames));
+            return of(SampleTrack.mp3(mp3Frames));
         }
 
-        private static Sample of(String name, File file) throws IOException {
+        /** 已经写好的一首，叫什么由扩展名决定 */
+        static Sample of(File file) throws IOException {
+            String name = file.getName().endsWith(".wav") ? "WAV" : "MP3";
             try (FrameSource source = FrameSource.open(file)) {
                 return new Sample(name, file, source.format(), SampleTrack.pcm(file));
             }
@@ -218,8 +250,9 @@ final class EngineRig implements AutoCloseable {
         @Override
         public int read(byte[] buffer, int offset, int length) throws IOException {
             player = Thread.currentThread();
-            if (++reads > MAX_READS) throw new IOException("帧源被读了 " + MAX_READS + " 次还没完，播放循环在空转");
-            if (readFailure != null) throw readFailure;
+            int nth = reads.incrementAndGet();
+            if (nth > MAX_READS) throw new IOException("帧源被读了 " + MAX_READS + " 次还没完，播放循环在空转");
+            if (readFailure != null && nth >= failingFrom) FakeEngine.<RuntimeException>throwAny(readFailure);
             return source.read(buffer, offset, length);
         }
 

@@ -1,5 +1,4 @@
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.util.List;
 
@@ -31,9 +30,7 @@ public class EngineReadFailureTest {
             rig.engine.setRepeat(repeat);
             rig.playTo(rig.sample.frame(500));
             if (paused) rig.engine.pause();
-            try (RandomAccessFile file = new RandomAccessFile(rig.sample.file(), "rw")) {
-                file.setLength(whole.length / 2);
-            }
+            TempFiles.truncate(rig.sample.file(), whole.length / 2);
             if (paused) rig.play();
             expectFailure(rig);
             Expect.equal(rig.events.failures().getFirst().getClass(), UserFacingException.class, "原因是写给用户看的");

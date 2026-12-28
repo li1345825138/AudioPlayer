@@ -219,6 +219,17 @@ final class FakeEngine implements AudioEngine {
             }
         }
 
+        /**
+         * 建一个接在这里的会话，播这一首，等到它出声。这里此前不能造过引擎。
+         * @param observer 会话的通知交给谁
+         */
+        PlaybackSession startPlaying(String trackPath, PlaybackSession.Observer observer) {
+            PlaybackSession session = new PlaybackSession(this, observer);
+            session.play(trackPath);
+            Expect.isTrue(Await.until(() -> count() == 1 && at(0).count("play") == 1), "先播起来");
+            return session;
+        }
+
         int count() {
             return created.size();
         }

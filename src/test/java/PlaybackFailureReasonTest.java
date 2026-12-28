@@ -1,11 +1,9 @@
 import javax.sound.sampled.AudioFormat;
 import java.io.EOFException;
-import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -21,9 +19,6 @@ import java.util.concurrent.TimeUnit;
  * @date 12/28/2026
  */
 public class PlaybackFailureReasonTest {
-
-    /** 等通知到达用的上限。替身上都是毫秒级的，3 秒只是防挂死 */
-    private static final long WAIT_MS = 3000;
 
     private static final String FAIL_FOR_LOG = "fail-for-log";
 
@@ -102,29 +97,14 @@ public class PlaybackFailureReasonTest {
         }
     }
 
-    /** 提示里只剩固定的句子，出了什么错要能从日志里查。日志只能在启动时打开，还会写到工作目录，所以另起一个 JVM，在临时目录里跑 */
+    /** 提示里只剩固定的句子，出了什么错要能从日志里查 */
     private static void originalsAreLogged() throws Exception {
         Expect.section("诊断日志");
-        StringBuilder classpath = new StringBuilder();
-        for (String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {
-            classpath.append(new File(entry).getAbsolutePath()).append(File.pathSeparator);
-        }
-        Path directory = Files.createTempDirectory("reason");
-        try {
-            Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                    "-Daudioplayer.diag=true", "-Dstderr.encoding=UTF-8", "-cp", classpath.toString(),
-                    PlaybackFailureReasonTest.class.getName(), FAIL_FOR_LOG)
-                    .directory(directory.toFile()).redirectErrorStream(true).start();
-            String log = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            Expect.equal(process.waitFor(), 0, "子进程正常结束，输出：" + log);
-            for (Stage stage : Stage.values()) {
-                for (Throwable cause : hiddenCauses(stage)) {
-                    Expect.isTrue(log.contains(cause.toString()), stage + "：留下类型与原文 " + cause + "，输出：" + log);
-                }
+        String log = DiagnosticJvm.run(PlaybackFailureReasonTest.class, FAIL_FOR_LOG);
+        for (Stage stage : Stage.values()) {
+            for (Throwable cause : hiddenCauses(stage)) {
+                Expect.isTrue(log.contains(cause.toString()), stage + "：留下类型与原文 " + cause + "，输出：" + log);
             }
-        } finally {
-            Files.deleteIfExists(directory.resolve("audioplayer-diag.log"));
-            Files.delete(directory);
         }
     }
 
@@ -149,7 +129,7 @@ public class PlaybackFailureReasonTest {
             return engine;
         });
         if (stage == Stage.播到中途) {
-            notices.sounding.get(WAIT_MS, TimeUnit.MILLISECONDS);
+            notices.sounding.get(Await.LIMIT_MS, TimeUnit.MILLISECONDS);
             loaded.join().breakDown(cause);
         }
         return notices.reason();
@@ -195,7 +175,7 @@ public class PlaybackFailureReasonTest {
 
         /** 等到播放失败的通知，返回其中的原因；一直没有则为 null */
         private String reason() {
-            return failure.completeOnTimeout(null, WAIT_MS, TimeUnit.MILLISECONDS).join();
+            return failure.completeOnTimeout(null, Await.LIMIT_MS, TimeUnit.MILLISECONDS).join();
         }
     }
 }

@@ -1,7 +1,4 @@
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
-import java.util.function.BooleanSupplier;
 
 /**
  * 迟到的引擎事件：引擎在自己的线程上报事，用户可能抢先一步按了停止又按了播放。
@@ -13,9 +10,6 @@ import java.util.function.BooleanSupplier;
  * @date 12/28/2026
  */
 public class LateEngineEventTest {
-
-    /** 等异步动作落地用的上限，只是防挂死 */
-    private static final long WAIT_MS = 3000;
 
     public static void main(String[] args) {
         earlierRunFinishingLateIsIgnored();
@@ -31,9 +25,9 @@ public class LateEngineEventTest {
     private static void earlierRunFinishingLateIsIgnored() {
         Expect.section("同一首曲目的前一遍，停止并重播之后才报到的播完");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-        FakeEngine engine = stopAndReplay(session, engines, recorder);
+        RecordedNotices recorder = new RecordedNotices();
+        PlaybackSession session = stopAndReplay(engines, recorder);
+        FakeEngine engine = engines.at(0);
 
         engine.listenerOf(0).finished();
         Expect.equal(engine.lastCall(), "play", "引擎仍在出声");
@@ -50,9 +44,9 @@ public class LateEngineEventTest {
     private static void earlierRunFailingLateIsIgnored() {
         Expect.section("同一首曲目的前一遍，停止并重播之后才报到的中途失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-        FakeEngine engine = stopAndReplay(session, engines, recorder);
+        RecordedNotices recorder = new RecordedNotices();
+        PlaybackSession session = stopAndReplay(engines, recorder);
+        FakeEngine engine = engines.at(0);
 
         engine.listenerOf(0).failed(new UserFacingException("The disk could not be read"));
         Expect.equal(session.state(), PlaybackState.Playing, "新的一遍仍在播放");
@@ -71,14 +65,12 @@ public class LateEngineEventTest {
     private static void failureInFlightDoesNotTouchTheReloadedTrack() {
         Expect.section("前一遍失败之后、报到之前就停止并重播");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-        session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        RecordedNotices recorder = new RecordedNotices();
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
         engines.at(0).setUsable(false);
         session.stop();
         session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engines.count() == 2 && engines.at(1).count("play") == 1), "重新装载并出声");
+        Expect.isTrue(Await.until(() -> engines.count() == 2 && engines.at(1).count("play") == 1), "重新装载并出声");
 
         engines.at(0).listenerOf(0).failed(new UserFacingException("The disk could not be read"));
         Expect.equal(session.state(), PlaybackState.Playing, "新的一遍仍在播放");
@@ -90,11 +82,11 @@ public class LateEngineEventTest {
     private static void finishingWhilePausedStaysPaused() {
         Expect.section("暂停期间报到的播完");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-        FakeEngine engine = playToTheMiddle(session, engines, recorder);
+        RecordedNotices recorder = new RecordedNotices();
+        PlaybackSession session = playToTheMiddle(engines, recorder);
+        FakeEngine engine = engines.at(0);
         session.pause();
-        Expect.isTrue(waitUntil(() -> engine.count("pause") == 1), "用户暂停");
+        Expect.isTrue(Await.until(() -> engine.count("pause") == 1), "用户暂停");
 
         engine.listenerOf(0).finished();
         Expect.equal(session.state(), PlaybackState.Paused, "仍是暂停");
@@ -102,7 +94,7 @@ public class LateEngineEventTest {
         Expect.equal(recorder.lastProgress(), new Progress(30_000, 90_000), "进度不被归零");
 
         session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engine.count("play") == 2), "仍然可以继续播放");
+        Expect.isTrue(Await.until(() -> engine.count("play") == 2), "仍然可以继续播放");
         Expect.equal(engine.count("rewind"), 0, "从暂停的地方继续，不从头开始");
         engine.listenerOf(1).finished();
         Expect.equal(session.state(), PlaybackState.Stopped, "继续之后播完，回到停止");
@@ -112,12 +104,12 @@ public class LateEngineEventTest {
     private static void eventsFromBeforeThePauseAreIgnoredAfterResuming() {
         Expect.section("暂停之前的事件，继续播放之后才报到");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        Recorder recorder = new Recorder();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-        FakeEngine engine = playToTheMiddle(session, engines, recorder);
+        RecordedNotices recorder = new RecordedNotices();
+        PlaybackSession session = playToTheMiddle(engines, recorder);
+        FakeEngine engine = engines.at(0);
         session.pause();
         session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engine.count("play") == 2), "暂停后继续");
+        Expect.isTrue(Await.until(() -> engine.count("play") == 2), "暂停后继续");
 
         engine.listenerOf(0).finished();
         engine.listenerOf(0).failed(new UserFacingException("The disk could not be read"));
@@ -130,83 +122,27 @@ public class LateEngineEventTest {
     // ================= 小工具 =================
 
     /** 播起一首曲目，播到第 30 秒，总长 90 秒 */
-    private static FakeEngine playToTheMiddle(PlaybackSession session, FakeEngine.Factory engines, Recorder recorder) {
+    private static PlaybackSession playToTheMiddle(FakeEngine.Factory engines, RecordedNotices recorder) {
         engines.durationNext = 90_000;
-        session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
         reachTheMiddle(engines.at(0), recorder);
-        return engines.at(0);
+        return session;
     }
 
     /** 播起一首曲目，停止，再播同一首，直到后一遍已经在同一条引擎上播到第 30 秒 */
-    private static FakeEngine stopAndReplay(PlaybackSession session, FakeEngine.Factory engines, Recorder recorder) {
-        FakeEngine engine = playToTheMiddle(session, engines, recorder);
+    private static PlaybackSession stopAndReplay(FakeEngine.Factory engines, RecordedNotices recorder) {
+        PlaybackSession session = playToTheMiddle(engines, recorder);
+        FakeEngine engine = engines.at(0);
         session.stop();
         session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engine.count("play") == 2), "停止后重播");
+        Expect.isTrue(Await.until(() -> engine.count("play") == 2), "停止后重播");
         Expect.equal(engines.count(), 1, "前后两遍用的是同一条引擎");
         reachTheMiddle(engine, recorder);
-        return engine;
+        return session;
     }
 
-    private static void reachTheMiddle(FakeEngine engine, Recorder recorder) {
+    private static void reachTheMiddle(FakeEngine engine, RecordedNotices recorder) {
         engine.setProgress(30_000, 90_000);
-        Expect.isTrue(waitUntil(() -> new Progress(30_000, 90_000).equals(recorder.lastProgress())), "播到中途");
-    }
-
-    /** 记下会话报出来的通知 */
-    private static final class Recorder implements PlaybackSession.Observer {
-
-        private final List<PlaybackState> states = Collections.synchronizedList(new ArrayList<>());
-
-        private final List<String> failures = Collections.synchronizedList(new ArrayList<>());
-
-        private volatile Progress lastProgress;
-
-        @Override
-        public void stateChanged(PlaybackState state) {
-            states.add(state);
-        }
-
-        @Override
-        public void progressChanged(Progress progress) {
-            lastProgress = progress;
-        }
-
-        @Override
-        public void playbackFailed(String trackPath, String reason) {
-            failures.add(trackPath + ": " + reason);
-        }
-
-        int count(PlaybackState state) {
-            synchronized (states) {
-                return Collections.frequency(states, state);
-            }
-        }
-
-        List<String> failures() {
-            synchronized (failures) {
-                return List.copyOf(failures);
-            }
-        }
-
-        Progress lastProgress() {
-            return lastProgress;
-        }
-    }
-
-    /** 会话的动作是异步的，断言前先等它落地 */
-    private static boolean waitUntil(BooleanSupplier condition) {
-        long deadline = System.currentTimeMillis() + WAIT_MS;
-        while (System.currentTimeMillis() < deadline) {
-            if (condition.getAsBoolean()) return true;
-            try {
-                Thread.sleep(5);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-        }
-        return condition.getAsBoolean();
+        Expect.isTrue(Await.until(() -> new Progress(30_000, 90_000).equals(recorder.lastProgress())), "播到中途");
     }
 }

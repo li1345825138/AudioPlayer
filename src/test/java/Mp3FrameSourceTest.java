@@ -3,14 +3,12 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
-import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.BitSet;
 import java.util.HashSet;
 import java.util.Random;
 import java.util.Set;
@@ -64,11 +62,11 @@ public class Mp3FrameSourceTest {
     private static void chosenByExtension() throws IOException {
         Expect.section("按扩展名选中");
         for (String suffix : new String[]{".mp3", ".MP3", ".Mp3"}) {
-            File file = writeTemp(suffix, SilentMp3.mp3Frames(4, 44100, 2, 128));
+            File file = TempFiles.write(suffix, SilentMp3.mp3Frames(4, 44100, 2, 128));
             try (FrameSource source = FrameSource.open(file)) {
                 Expect.equal(source.frameCount(), 4 * 1152L, suffix + " 按 MP3 打开");
             } finally {
-                cleanup(file);
+                TempFiles.delete(file);
             }
         }
     }
@@ -83,7 +81,7 @@ public class Mp3FrameSourceTest {
 
     private static void expectFormat(int rate, int channels, int kbps, int frameSize) throws IOException {
         String what = rate + "Hz " + channels + " 声道：";
-        File file = writeTemp(SilentMp3.mp3Frames(4, rate, channels, kbps));
+        File file = TempFiles.write(".mp3", SilentMp3.mp3Frames(4, rate, channels, kbps));
         try (FrameSource source = FrameSource.open(file)) {
             AudioFormat format = source.format();
             Expect.equal(format.getEncoding(), AudioFormat.Encoding.PCM_SIGNED, what + "有符号");
@@ -94,7 +92,7 @@ public class Mp3FrameSourceTest {
             Expect.equal(format.getChannels(), channels, what + "声道数");
             Expect.equal(format.getFrameSize(), frameSize, what + "帧大小");
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
@@ -109,7 +107,7 @@ public class Mp3FrameSourceTest {
     /** 10 个静音 MP3 帧，一次读完：字节数恰好，内容全零，随后是末尾 */
     private static void expectSilence(int rate, int channels, int kbps, int bytes) throws IOException {
         String what = rate + "Hz " + channels + " 声道：";
-        File file = writeTemp(SilentMp3.mp3Frames(10, rate, channels, kbps));
+        File file = TempFiles.write(".mp3", SilentMp3.mp3Frames(10, rate, channels, kbps));
         try (FrameSource source = FrameSource.open(file)) {
             Expect.equal(source.positionFrame(), 0L, what + "打开后在第 0 帧");
             byte[] buffer = new byte[bytes + 4000];
@@ -121,14 +119,14 @@ public class Mp3FrameSourceTest {
             Expect.equal(source.positionFrame(), source.frameCount(), what + "读完后位置在末尾");
             Expect.equal(source.read(buffer, 0, buffer.length), -1, what + "末尾再读为 -1");
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
     private static void channelOrderAndEndianness() throws IOException {
         Expect.section("声道顺序与字节序");
         // 只有左声道有声，而且很轻：字节序写反的话，读出来的绝对值会大上百倍
-        byte[] mp3Frame = audible(44100, 2, 128, 0, 180, 0);
+        byte[] mp3Frame = AudibleMp3.mp3Frame(44100, 2, 128, 0, 180, 0);
         short[] pcm = samples(readAll(mp3Frame, mp3Frame, mp3Frame, mp3Frame));
         int left = 0, right = 0;
         for (int i = 0; i < pcm.length; i += 2) {
@@ -153,7 +151,7 @@ public class Mp3FrameSourceTest {
 
     /** 每次至多读 chunk 字节，直到末尾；途中检查只交出整帧、读取位置跟着推进 */
     private static byte[] readInChunks(int chunk, byte[]... parts) throws IOException {
-        File file = writeTemp(parts);
+        File file = TempFiles.write(".mp3", parts);
         try (FrameSource source = FrameSource.open(file)) {
             ByteArrayOutputStream all = new ByteArrayOutputStream();
             int frameSize = source.format().getFrameSize();
@@ -171,7 +169,7 @@ public class Mp3FrameSourceTest {
                     && Arrays.equals(Arrays.copyOfRange(buffer, chunk + 4, chunk + 8), new byte[4]), "没有写到范围之外");
             return all.toByteArray();
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
@@ -190,9 +188,9 @@ public class Mp3FrameSourceTest {
     /** 坏的 MP3 帧里格式不一致的不会喂给解码库，跳转时往前退不能把它们算进去 */
     private static void seekAcrossMismatched() throws IOException {
         Expect.section("跨过格式不一致的 MP3 帧跳转");
-        byte[] song = SilentMp3.concat(melody(40, 44100, 2, 128));
+        byte[] song = Bytes.concat(melody(40, 44100, 2, 128));
         int cut = 20 * MP3_FRAME_BYTES;
-        File file = writeTemp(Arrays.copyOf(song, cut), SilentMp3.mp3Frames(6, 44100, 1, 128),
+        File file = TempFiles.write(".mp3", Arrays.copyOf(song, cut), SilentMp3.mp3Frames(6, 44100, 1, 128),
                 Arrays.copyOfRange(song, cut, song.length));
         try (FrameSource source = FrameSource.open(file)) {
             byte[] whole = readToEnd(source);
@@ -203,7 +201,7 @@ public class Mp3FrameSourceTest {
             Expect.isTrue(Arrays.equals(readToEnd(source), Arrays.copyOfRange(whole, 26 * length, whole.length)),
                     "跳到紧跟在后面的 MP3 帧，与顺序读一致");
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
@@ -216,7 +214,7 @@ public class Mp3FrameSourceTest {
         int frameSize = channels * 2;
         Expect.equal(distinctMp3Frames(whole, perMp3Frame * frameSize), count, what + "各 MP3 帧的内容互不相同");
 
-        File file = writeTemp(song);
+        File file = TempFiles.write(".mp3", song);
         try (FrameSource source = FrameSource.open(file)) {
             int seeks = 0, positions = 0, matches = 0;
             byte[] part = new byte[3 * perMp3Frame * frameSize];
@@ -236,13 +234,13 @@ public class Mp3FrameSourceTest {
             source.seekFrame(0);
             Expect.isTrue(Arrays.equals(readToEnd(source), whole), what + "跳回第 0 帧重读整首，与初次读取一致");
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
     private static void seekClamp() throws IOException {
         Expect.section("跳转越界");
-        File file = writeTemp(melody(5, 44100, 2, 128));
+        File file = TempFiles.write(".mp3", melody(5, 44100, 2, 128));
         try (FrameSource source = FrameSource.open(file)) {
             byte[] first = new byte[4 * 100];
             source.read(first, 0, first.length);
@@ -257,13 +255,13 @@ public class Mp3FrameSourceTest {
             source.read(again, 0, again.length);
             Expect.isTrue(Arrays.equals(again, first), "钳到 0 之后从头读起");
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
     private static void surroundingsIgnored() throws IOException {
         Expect.section("MP3 帧以外的内容不产生输出");
-        byte[] song = SilentMp3.concat(melody(20, 44100, 2, 128));
+        byte[] song = Bytes.concat(melody(20, 44100, 2, 128));
         byte[] plain = readAll(song);
         Expect.equal(plain.length, 20 * 1152 * 4, "没有别的内容时的字节数");
 
@@ -290,10 +288,10 @@ public class Mp3FrameSourceTest {
     /** 两个文件首尾相接而成的 MP3：第二个文件带 Info 标记的 MP3 帧留在曲目中间，算一个静音 MP3 帧 */
     private static void infoFrameInTheMiddle() throws IOException {
         Expect.section("曲目中间带 Info 标记的 MP3 帧");
-        byte[] first = SilentMp3.concat(melody(20, 44100, 2, 128));
-        byte[] second = SilentMp3.concat(melody(15, 44100, 2, 128));
+        byte[] first = Bytes.concat(melody(20, 44100, 2, 128));
+        byte[] second = Bytes.concat(melody(15, 44100, 2, 128));
         byte[] info = SilentMp3.xingMp3Frame("Info", 44100, 2, 128);
-        File file = writeTemp(first, info, second);
+        File file = TempFiles.write(".mp3", first, info, second);
         try (FrameSource source = FrameSource.open(file)) {
             byte[] whole = readToEnd(source);
             int length = 1152 * 4;
@@ -308,7 +306,7 @@ public class Mp3FrameSourceTest {
             }
             Expect.equal(matches, 36, "跳到每个 MP3 帧，都与顺序读一致");
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
@@ -358,7 +356,7 @@ public class Mp3FrameSourceTest {
         int from = bad * length;
         Expect.isFalse(isSilent(clean, from, from + length), what + "没坏的时候这一段有声");
 
-        File file = writeTemp(damaged);
+        File file = TempFiles.write(".mp3", damaged);
         try (FrameSource source = FrameSource.open(file)) {
             byte[] pcm = readToEnd(source);
             Expect.equal(source.positionFrame(), source.frameCount(), what + "读到了末尾");
@@ -375,7 +373,7 @@ public class Mp3FrameSourceTest {
             byte[] rest = readToEnd(source);
             Expect.isTrue(Arrays.equals(rest, 0, rest.length, pcm, from + length, pcm.length), what + "跳过来之后接着读，与顺序读一致");
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
@@ -383,18 +381,18 @@ public class Mp3FrameSourceTest {
         Expect.section("主数据被破坏");
         for (int rate : new int[]{44100, 22050}) {
             byte[][] song = melody(30, rate, 2, 64);
-            int body = 4 + (rate == 44100 ? 32 : 17);
+            int body = 4 + SilentMp3.sideInfoLength(rate, 2);
             Random random = new Random(1);
             for (int i = 5; i < 25; i += 3) {
                 for (int at = body; at < song[i].length; at++) song[i][at] = (byte) random.nextInt(256);
             }
-            File file = writeTemp(song);
+            File file = TempFiles.write(".mp3", song);
             try (FrameSource source = FrameSource.open(file)) {
                 // 解码库认不出这种损坏，会解成一段杂音，所以这里只看数量
                 Expect.equal((long) readToEnd(source).length, source.frameCount() * 4, rate + "Hz：读出的总帧数等于索引给出的");
                 Expect.equal(source.frameCount(), 30L * (rate == 44100 ? 1152 : 576), rate + "Hz：总帧数");
             } finally {
-                cleanup(file);
+                TempFiles.delete(file);
             }
         }
     }
@@ -406,9 +404,9 @@ public class Mp3FrameSourceTest {
         // 打开之后截到不同的位置：一个字节都不剩、MP3 帧的交界处、MP3 帧的中间
         for (int left : new int[]{0, MP3_FRAME_BYTES, 40 * MP3_FRAME_BYTES, 40 * MP3_FRAME_BYTES + 100}) {
             String what = "剩 " + left + " 字节：";
-            File file = writeTemp(song);
+            File file = TempFiles.write(".mp3", song);
             try (FrameSource source = FrameSource.open(file)) {
-                truncate(file, left);
+                TempFiles.truncate(file, left);
                 ByteArrayOutputStream heard = new ByteArrayOutputStream();
                 IOException failure = readUntilFailure(source, heard);
                 Expect.equal(failure instanceof UserFacingException ? failure.getMessage() : failure,
@@ -417,10 +415,10 @@ public class Mp3FrameSourceTest {
                 Expect.isTrue(Arrays.equals(heard.toByteArray(), 0, heard.size(), whole, 0, heard.size()), what + "失败之前读出的内容是对的");
                 Expect.equal(source.positionFrame() * 4, (long) heard.size(), what + "失败的那次读取没有推进位置");
                 Expect.isTrue(readUntilFailure(source, heard) != null, what + "再读仍然失败");
-                Files.write(file.toPath(), SilentMp3.concat(song));
+                Files.write(file.toPath(), Bytes.concat(song));
                 Expect.equal(readUntilFailure(source, heard), null, what + "数据回来之后能接着读到末尾");
                 Expect.isTrue(Arrays.equals(heard.toByteArray(), whole), what + "接上的内容没有缺也没有重复");
-                truncate(file, left);
+                TempFiles.truncate(file, left);
 
                 source.seekFrame(50 * 1152);
                 Expect.isTrue(readUntilFailure(source, heard) != null, what + "跳到没有数据的地方，读取失败");
@@ -432,14 +430,8 @@ public class Mp3FrameSourceTest {
                     Expect.isTrue(Arrays.equals(part, 0, part.length, whole, at, at + part.length), what + "内容也对");
                 }
             } finally {
-                cleanup(file);
+                TempFiles.delete(file);
             }
-        }
-    }
-
-    private static void truncate(File file, long length) throws IOException {
-        try (RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
-            raf.setLength(length);
         }
     }
 
@@ -456,7 +448,7 @@ public class Mp3FrameSourceTest {
 
     private static void readAfterClose() throws IOException {
         Expect.section("关闭之后");
-        File file = writeTemp(melody(20, 44100, 2, 128));
+        File file = TempFiles.write(".mp3", melody(20, 44100, 2, 128));
         try {
             FrameSource source = FrameSource.open(file);
             source.close();
@@ -466,13 +458,13 @@ public class Mp3FrameSourceTest {
             IOException failure = readUntilFailure(source, new ByteArrayOutputStream());
             Expect.equal(failure == null ? null : failure.getClass(), IOException.class, "再读抛出系统的 IOException");
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
     private static void readArgumentCheck() throws IOException {
         Expect.section("读取参数校验");
-        File file = writeTemp(SilentMp3.mp3Frames(4, 44100, 2, 128));
+        File file = TempFiles.write(".mp3", SilentMp3.mp3Frames(4, 44100, 2, 128));
         try (FrameSource source = FrameSource.open(file)) {
             for (int length : new int[]{0, 3, 6, -4}) {
                 try {
@@ -483,7 +475,7 @@ public class Mp3FrameSourceTest {
                 }
             }
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
@@ -508,38 +500,27 @@ public class Mp3FrameSourceTest {
     }
 
     private static void expectRejected(String reason, byte[]... parts) throws IOException {
-        File file = writeTemp(parts);
+        File file = TempFiles.write(".mp3", parts);
         try (FrameSource source = FrameSource.open(file)) {
             Expect.isTrue(false, "应被拒绝：" + reason);
         } catch (UserFacingException e) {
             Expect.equal(e.getMessage(), reason, "拒绝的原因");
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
     // ================= 诊断日志 =================
 
-    /** 诊断日志只能在启动时打开，还会写到工作目录，所以另起一个 JVM，在临时目录里跑 */
     private static void failuresLogged() throws Exception {
         Expect.section("诊断日志");
         byte[][] song = melody(30, 44100, 2, 128);
         song[12][8] = (byte) 0xFF;                      // 解码抛异常
         song[12][9] = (byte) 0x80;
         song[20] = SilentMp3.mp3Frame(44100, 1, 128);      // 声道数不一致
-        File file = writeTemp(song);
-        Path directory = Files.createTempDirectory("mp3source");
+        File file = TempFiles.write(".mp3", song);
         try {
-            StringBuilder classpath = new StringBuilder();
-            for (String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {
-                classpath.append(new File(entry).getAbsolutePath()).append(File.pathSeparator);
-            }
-            Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                    "-Daudioplayer.diag=true", "-Dstderr.encoding=UTF-8", "-cp", classpath.toString(),
-                    Mp3FrameSourceTest.class.getName(), file.getAbsolutePath())
-                    .directory(directory.toFile()).redirectErrorStream(true).start();
-            String log = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            Expect.equal(process.waitFor(), 0, "子进程正常结束，输出：" + log);
+            String log = DiagnosticJvm.run(Mp3FrameSourceTest.class, file.getAbsolutePath());
             String[] lines = log.lines().filter(line -> line.contains("坏的 MP3 帧")).toArray(String[]::new);
             Expect.equal(lines.length, 2, "每个坏的 MP3 帧一行，预热途中解不出来的不算，输出：" + log);
             if (lines.length == 2) {
@@ -548,9 +529,7 @@ public class Mp3FrameSourceTest {
                 Expect.isTrue(lines[1].contains("第 20 个 MP3 帧"), "格式不一致的也写：" + lines[1]);
             }
         } finally {
-            cleanup(file);
-            Files.deleteIfExists(directory.resolve("audioplayer-diag.log"));
-            Files.deleteIfExists(directory);
+            TempFiles.delete(file);
         }
     }
 
@@ -612,9 +591,6 @@ public class Mp3FrameSourceTest {
 
     // ================= 有声的 MP3 帧 =================
 
-    /** 有声的 MP3 帧里，每个颗粒、每个声道的主数据位数 */
-    private static final int MAIN_DATA_BITS = 5;
-
     /**
      * 一段各 MP3 帧内容互不相同的曲子：跳错位置、少解一个、左右对调都会让读出的 PCM 不同。
      * 主数据尽量往前放，用满比特储备，所以从中间起解时缺了前面的 MP3 帧就解不出来。
@@ -623,14 +599,13 @@ public class Mp3FrameSourceTest {
      */
     private static byte[][] melody(int count, int rate, int channels, int... kbps) {
         boolean mpeg1 = rate >= 32000;
-        int sideInfo = mpeg1 ? (channels == 1 ? 17 : 32) : (channels == 1 ? 9 : 17);
-        int used = ((mpeg1 ? 2 : 1) * channels * MAIN_DATA_BITS + 7) / 8;     // 一个 MP3 帧的主数据实际占的字节数
+        int used = ((mpeg1 ? 2 : 1) * channels * AudibleMp3.MAIN_DATA_BITS + 7) / 8;     // 一个 MP3 帧的主数据实际占的字节数
         byte[][] mp3Frames = new byte[count][];
         int free = 0;       // 前面的 MP3 帧里还没人用的字节数
         for (int i = 0; i < count; i++) {
             int borrowed = Math.min(free, mpeg1 ? 511 : 255);
-            mp3Frames[i] = audible(rate, channels, kbps[i % kbps.length], borrowed, 160 + i % 37, 163 + i % 31);
-            free = borrowed + mp3Frames[i].length - 4 - sideInfo - used;
+            mp3Frames[i] = AudibleMp3.mp3Frame(rate, channels, kbps[i % kbps.length], borrowed, 160 + i % 37, 163 + i % 31);
+            free = borrowed + mp3Frames[i].length - 4 - SilentMp3.sideInfoLength(rate, channels) - used;
         }
         return mp3Frames;
     }
@@ -638,55 +613,19 @@ public class Mp3FrameSourceTest {
     /** 双声道的 {@link #melody}，但每个 MP3 帧都不借用比特储备：弄坏一个，只影响它自己和与它重叠相加的下一个 */
     private static byte[][] independent(int count, int rate, int kbps) {
         byte[][] mp3Frames = new byte[count][];
-        for (int i = 0; i < count; i++) mp3Frames[i] = audible(rate, 2, kbps, 0, 180 + i % 17, 180 + i % 13);
+        for (int i = 0; i < count; i++) mp3Frames[i] = AudibleMp3.mp3Frame(rate, 2, kbps, 0, 180 + i % 17, 180 + i % 13);
         return mp3Frames;
-    }
-
-    /**
-     * 一个有声的 MP3 帧：在静音 MP3 帧的边信息里让每个颗粒的频谱有一对不为零的谱线，音量由增益决定。
-     * 这一对谱线都取 1，在 1 号哈夫曼表里的编码是 000 加两个为 0 的符号位，所以主数据仍然全零。
-     * @param mainDataBegin 主数据从自己的主数据槽往前多少字节开始，即向比特储备借多少
-     * @param left 左声道（或唯一的声道）的增益，0 表示无声；加 4 音量翻倍
-     * @param right 右声道的增益，单声道时不用
-     */
-    private static byte[] audible(int rate, int channels, int kbps, int mainDataBegin, int left, int right) {
-        boolean mpeg1 = rate >= 32000;
-        byte[] mp3Frame = SilentMp3.mp3Frame(rate, channels, kbps);
-        BitSet bits = new BitSet();     // 边信息
-        int at = put(bits, 0, mainDataBegin, mpeg1 ? 9 : 8);
-        at += mpeg1 ? (channels == 1 ? 5 : 3) + 4 * channels : (channels == 1 ? 1 : 2);
-        for (int granule = 0; granule < (mpeg1 ? 2 : 1); granule++) {
-            for (int channel = 0; channel < channels; channel++) {
-                int gain = channel == 0 ? left : right;
-                int start = at;
-                if (gain > 0) {
-                    at = put(bits, at, MAIN_DATA_BITS, 12);
-                    at = put(bits, at, 1, 9);       // 用哈夫曼表编码的谱线有几对
-                    at = put(bits, at, gain, 8);
-                    at += (mpeg1 ? 4 : 9) + 1;      // 不传比例因子，长窗
-                    put(bits, at, 1, 5);            // 1 号哈夫曼表
-                }
-                at = start + (mpeg1 ? 59 : 63);
-            }
-        }
-        for (int i = bits.nextSetBit(0); i >= 0; i = bits.nextSetBit(i + 1)) mp3Frame[4 + i / 8] |= (byte) (0x80 >> i % 8);
-        return mp3Frame;
-    }
-
-    private static int put(BitSet bits, int at, int value, int width) {
-        for (int i = 0; i < width; i++) bits.set(at + i, (value >>> width - 1 - i & 1) != 0);
-        return at + width;
     }
 
     // ================= PCM =================
 
     /** 打开由这些部分拼成的 MP3 文件，一次读完 */
     private static byte[] readAll(byte[]... parts) throws IOException {
-        File file = writeTemp(parts);
+        File file = TempFiles.write(".mp3", parts);
         try (FrameSource source = FrameSource.open(file)) {
             return readToEnd(source);
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
@@ -717,22 +656,5 @@ public class Mp3FrameSourceTest {
             if (!Arrays.equals(part, new byte[mp3FrameBytes])) seen.add(ByteBuffer.wrap(part));
         }
         return seen.size();
-    }
-
-    // ================= 文件辅助 =================
-
-    private static File writeTemp(byte[]... parts) throws IOException {
-        return writeTemp(".mp3", parts);
-    }
-
-    private static File writeTemp(String suffix, byte[]... parts) throws IOException {
-        File file = File.createTempFile("mp3source", suffix);
-        file.deleteOnExit();
-        Files.write(file.toPath(), SilentMp3.concat(parts));
-        return file;
-    }
-
-    private static void cleanup(File file) throws IOException {
-        Files.deleteIfExists(file.toPath());
     }
 }
