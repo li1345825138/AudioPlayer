@@ -38,22 +38,22 @@ public class StreamingEngineSeekTest {
         FakeLine line = new FakeLine(unspecified);
         RecordedEvents events = new RecordedEvents();
         FrameSource source = FrameSource.open(track);
-        StreamingEngine engine = StreamingEngine.openOn(source, line, events);
+        StreamingEngine engine = StreamingEngine.openOn(source, line);
         // 四分之一秒的帧数，两种格式都除得尽
         int quarter = (int) source.format().getFrameRate() / 4;
         try {
             Expect.equal(engine.progress(), new Progress(0, totalMs), "没播过时在开头");
 
-            playFor(engine, line, quarter * 2);
+            playFor(engine, line, events, quarter * 2);
             Expect.equal(engine.progress(), new Progress(500, totalMs), "播放中");
             engine.pause();
             Expect.equal(engine.progress(), new Progress(500, totalMs), "暂停后停在原处");
-            playFor(engine, line, quarter);
+            playFor(engine, line, events, quarter);
             Expect.equal(engine.progress(), new Progress(750, totalMs), "继续之后接着走");
 
             engine.seek(1500);
             Expect.equal(engine.progress(), new Progress(1500, totalMs), "播放中跳转，立刻是新位置");
-            playFor(engine, line, quarter);
+            playFor(engine, line, events, quarter);
             Expect.equal(engine.progress(), new Progress(1750, totalMs), "跳转之后从新位置接着走");
 
             engine.pause();
@@ -64,7 +64,7 @@ public class StreamingEngineSeekTest {
             engine.seek(1000);
             engine.seek(250);
             Expect.equal(engine.progress(), new Progress(250, totalMs), "暂停中连续跳转，以最后一次为准");
-            playFor(engine, line, quarter);
+            playFor(engine, line, events, quarter);
             Expect.equal(engine.progress(), new Progress(500, totalMs), "从最后一次跳到的位置接着走");
 
             line.release();
@@ -77,13 +77,13 @@ public class StreamingEngineSeekTest {
             line.holdAt(line.getLongFramePosition());
             engine.rewind();
             Expect.equal(engine.progress(), new Progress(0, totalMs), "回零之后在开头");
-            playFor(engine, line, quarter);
+            playFor(engine, line, events, quarter);
             Expect.equal(engine.progress(), new Progress(250, totalMs), "回零之后再播，从开头走起");
             byte[] again = line.writtenSinceFlush();
             Expect.isTrue(again.length > 0 && Arrays.equals(again, Arrays.copyOf(whole, again.length)),
                     "回零之后写出的，从第 0 帧开始");
             engine.setRepeat(true);
-            playFor(engine, line, source.frameCount());
+            playFor(engine, line, events, source.frameCount());
             Expect.equal(engine.progress(), new Progress(250, totalMs), "Repeat 的第二轮从头算起");
         } finally {
             engine.close();
@@ -96,17 +96,17 @@ public class StreamingEngineSeekTest {
     /** 跳转与回零本身不读盘，也不上报；读不了要等播放循环真的去读，才作为播到中途失败上报，而且只有一次 */
     private static void unreadableAfterSeek(String format, File track, FakeLine.Unspecified unspecified) throws Exception {
         String what = "文件读不了 " + format + " " + unspecified + " ";
-        failsOnce(what + "播放中跳转", track, unspecified, engine -> { }, engine -> engine.seek(1500));
-        failsOnce(what + "暂停中连续跳转", track, unspecified, engine -> {
+        failsOnce(what + "播放中跳转", track, unspecified, (engine, events) -> { }, (engine, events) -> engine.seek(1500));
+        failsOnce(what + "暂停中连续跳转", track, unspecified, (engine, events) -> {
             engine.pause();
             engine.seek(1500);
             engine.seek(1000);
         }, StreamingEngine::play);
-        failsOnce(what + "回零", track, unspecified, StreamingEngine::rewind, StreamingEngine::play);
+        failsOnce(what + "回零", track, unspecified, (engine, events) -> engine.rewind(), StreamingEngine::play);
     }
 
     private interface Operation {
-        void on(StreamingEngine engine) throws Exception;
+        void on(StreamingEngine engine, RecordedEvents events) throws Exception;
     }
 
     /**
@@ -120,13 +120,13 @@ public class StreamingEngineSeekTest {
         FakeLine line = new FakeLine(unspecified);
         RecordedEvents events = new RecordedEvents();
         FrameSource source = FrameSource.open(track);
-        StreamingEngine engine = StreamingEngine.openOn(source, line, events);
+        StreamingEngine engine = StreamingEngine.openOn(source, line);
         try {
-            playFor(engine, line, 1000);
+            playFor(engine, line, events, 1000);
             source.close();     // 从此读不了：再读这个文件，系统报错
-            silent.on(engine);
+            silent.on(engine, events);
             Expect.equal(events.failures().size(), 0, "还没有去读，不上报");
-            reads.on(engine);
+            reads.on(engine, events);
             Expect.isTrue(events.awaitNext(), "去读的时候上报");
             // 要在关闭之前取：关闭也会冲刷
             Expect.equal(line.writtenSinceFlush().length, 0, "没有写出错位的内容");
@@ -141,10 +141,10 @@ public class StreamingEngineSeekTest {
     private static void progressWhileReading() throws Exception {
         Expect.section("读盘卡住时的进度读数");
         StuckSource source = new StuckSource();
-        StreamingEngine engine = StreamingEngine.openOn(source, new FakeLine(), new RecordedEvents());
+        StreamingEngine engine = StreamingEngine.openOn(source, new FakeLine());
         try {
             engine.seek(1500);
-            engine.play();
+            engine.play(new RecordedEvents());
             Expect.isTrue(source.reading.await(FakeLine.WAIT_SECONDS, TimeUnit.SECONDS), "播放循环卡在读盘里");
             Progress progress = null;
             try {
@@ -201,9 +201,9 @@ public class StreamingEngineSeekTest {
     }
 
     /** 从音频线现在的位置起再播这么多帧，停在那里 */
-    private static void playFor(StreamingEngine engine, FakeLine line, long frames) throws Exception {
+    private static void playFor(StreamingEngine engine, FakeLine line, RecordedEvents events, long frames) throws Exception {
         line.holdAt(line.getLongFramePosition() + frames);
-        engine.play();
+        engine.play(events);
         Expect.isTrue(line.awaitBlocked(), "音频线停在指定的一帧上");
     }
 }
