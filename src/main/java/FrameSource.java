@@ -17,8 +17,8 @@ import java.util.Locale;
  * - 从头读到末尾，读出的总帧数恰好等于 {@link #frameCount()}：进度与 Repeat 的取余都以它为准。
  * - 读盘失败抛 IOException，没到总帧数却读不出数据也算，不能返回 -1，那会被当成正常播完。
  *   别让其它异常漏出去，播放线程只认这一种。
- * - 抛出的 IOException 一律是 {@link UnplayableTrackException}：信息会原样显示给用户，而系统给出的文字随系统语言变，
- *   所以系统的读写错误要经 {@link UnplayableTrackException#from} 换过再抛。
+ * - 抛出的 IOException 一律是 {@link UserFacingException}：信息会原样显示给用户，而系统给出的文字随系统语言变，
+ *   所以系统的读写错误要经 {@link UserFacingException#from} 换过再抛。
  *
  * @author li1345825138
  * @date 12/27/2026
@@ -59,7 +59,7 @@ public interface FrameSource extends Closeable {
     static FrameSource open(File file) throws IOException {
         Opener opener = openerFor(file.getName());
         // 原因会展示给用户，界面文字是英文
-        if (opener == null) throw new UnplayableTrackException("Unsupported audio file type: " + file.getName());
+        if (opener == null) throw new UserFacingException("Unsupported audio file type: " + file.getName());
         return opener.open(file);
     }
 

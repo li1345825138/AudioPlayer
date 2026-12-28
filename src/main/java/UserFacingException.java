@@ -9,15 +9,15 @@ import java.io.IOException;
  * @author li1345825138
  * @date 12/28/2026
  */
-final class UnplayableTrackException extends IOException {
+final class UserFacingException extends IOException {
 
-    UnplayableTrackException(String reason) {
+    UserFacingException(String reason) {
         super(reason);
     }
 
     /** 打开之后文件才被截短：没到末尾，却没有数据可读了 */
-    static UnplayableTrackException cutShort() {
-        return new UnplayableTrackException("The file could not be read to the end: it was cut short after it was opened");
+    static UserFacingException cutShort() {
+        return new UserFacingException("The file could not be read to the end: it was cut short after it was opened");
     }
 
     /**
@@ -25,11 +25,11 @@ final class UnplayableTrackException extends IOException {
      * 系统给出的文字随系统语言变，在中文 Windows 上是中文，所以一律换成固定的一句，原文写进诊断日志。
      * @param e 读文件时抛出的，可能来自系统，也可能是帧源自己给出的原因；后者原样交回
      */
-    static UnplayableTrackException from(IOException e) {
-        if (e instanceof UnplayableTrackException own) return own;
+    static UserFacingException from(IOException e) {
+        if (e instanceof UserFacingException own) return own;
         Diag.log("系统报告的读写错误", e);
-        UnplayableTrackException readable =
-                new UnplayableTrackException("The file could not be read: the system reported an error");
+        UserFacingException readable =
+                new UserFacingException("The file could not be read: the system reported an error");
         readable.initCause(e);
         return readable;
     }
