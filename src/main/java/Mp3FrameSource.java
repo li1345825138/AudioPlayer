@@ -6,7 +6,6 @@ import javazoom.jl.decoder.Header;
 import javazoom.jl.decoder.SampleBuffer;
 
 import javax.sound.sampled.AudioFormat;
-import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -71,8 +70,12 @@ public final class Mp3FrameSource implements FrameSource {
      * @throws IOException 文件里没有 MP3 音频，或者是不受支持的格式
      */
     public static Mp3FrameSource open(File file) throws IOException {
-        Mp3FrameIndex index = Mp3FrameIndex.scan(file);
-        return new Mp3FrameSource(new RandomAccessFile(file, "r"), index);
+        try {
+            Mp3FrameIndex index = Mp3FrameIndex.scan(file);
+            return new Mp3FrameSource(new RandomAccessFile(file, "r"), index);
+        } catch (IOException e) {
+            throw UnplayableTrackException.from(e);
+        }
     }
 
     @Override
@@ -148,7 +151,8 @@ public final class Mp3FrameSource implements FrameSource {
             loaded = mp3Frame;
         } catch (LinkageError e) {
             // 只会是 jar 不完整。当成坏帧的话整首都是静音，漏出去则播放线程无声无息地结束
-            throw new IOException("The MP3 decoder could not be loaded", e);
+            Diag.log("解码库加载不了", e);
+            throw new UnplayableTrackException("The MP3 decoder could not be loaded");
         } finally {
             if (loaded == NONE) decoding = null;        // 断在半途，再读时要重新起解
         }
@@ -275,10 +279,10 @@ public final class Mp3FrameSource implements FrameSource {
                 file.seek(index.offsetOf(mp3Frame) + done);
                 read = file.read(buffer, offset, Math.min(length, index.lengthOf(mp3Frame) - done));
                 // 索引里明明还有，文件却没有数据了
-                if (read < 0) throw new EOFException("The file could not be read to the end: it was cut short after it was opened");
+                if (read < 0) throw UnplayableTrackException.cutShort();
             } catch (IOException e) {
-                failure = e;
-                throw e;
+                failure = UnplayableTrackException.from(e);
+                throw failure;
             }
             done += read;
             if (done == index.lengthOf(mp3Frame)) {

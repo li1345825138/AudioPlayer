@@ -27,8 +27,10 @@ public class Mp3FrameSourceTest {
     /** 44100Hz 128kbps 的 MP3 帧的字节数 */
     private static final int MP3_FRAME_BYTES = 417;
 
+    private static final String SYSTEM_ERROR_REASON = "The file could not be read: the system reported an error";
+
     /**
-     * @param args 不带参数时跑全部断言；带一个文件路径时只读那个文件，供 {@link #badMp3FramesLogged} 另起的 JVM 用
+     * @param args 不带参数时跑全部断言；带一个文件路径时只读那个文件，供 {@link #failuresLogged} 另起的 JVM 用
      */
     public static void main(String[] args) throws Exception {
         if (args.length == 1) {
@@ -51,7 +53,8 @@ public class Mp3FrameSourceTest {
         readAfterClose();
         readArgumentCheck();
         rejectedOnOpen();
-        badMp3FramesLogged();
+        systemErrorOnOpen();
+        failuresLogged();
         realTrack();
 
         System.exit(Expect.report(Mp3FrameSourceTest.class));
@@ -460,7 +463,7 @@ public class Mp3FrameSourceTest {
             Expect.equal(source.format().getSampleRate(), 44100f, "格式仍可读");
             Expect.equal(source.frameCount(), 20 * 1152L, "总帧数仍可读");
             // 底层文件读不了，是一次真正的读盘失败，不是坏帧
-            Expect.isTrue(readUntilFailure(source, new ByteArrayOutputStream()) != null, "再读抛 IOException");
+            Expect.equal(readUntilFailure(source, new ByteArrayOutputStream()), SYSTEM_ERROR_REASON, "再读抛 IOException");
         } finally {
             cleanup(file);
         }
@@ -490,6 +493,19 @@ public class Mp3FrameSourceTest {
                 SilentMp3.layer2Frame(), SilentMp3.layer2Frame(), SilentMp3.layer2Frame(), SilentMp3.layer2Frame());
     }
 
+    /** 名字像曲目、其实是目录：系统不让打开，它给出的文字随系统语言变，不能给用户看 */
+    private static void systemErrorOnOpen() throws IOException {
+        Expect.section("装载时系统报告的读写错误");
+        Path directory = Files.createTempDirectory("mp3source");
+        try (FrameSource source = Mp3FrameSource.open(directory.toFile())) {
+            Expect.isTrue(false, "目录应当打不开");
+        } catch (IOException e) {
+            Expect.equal(e.getMessage(), SYSTEM_ERROR_REASON, "原因是固定的一句");
+        } finally {
+            Files.delete(directory);
+        }
+    }
+
     private static void expectRejected(String reason, byte[]... parts) throws IOException {
         File file = writeTemp(parts);
         try (FrameSource source = FrameSource.open(file)) {
@@ -504,7 +520,7 @@ public class Mp3FrameSourceTest {
     // ================= 诊断日志 =================
 
     /** 诊断日志只能在启动时打开，还会写到工作目录，所以另起一个 JVM，在临时目录里跑 */
-    private static void badMp3FramesLogged() throws Exception {
+    private static void failuresLogged() throws Exception {
         Expect.section("诊断日志");
         byte[][] song = melody(30, 44100, 2, 128);
         song[12][8] = (byte) 0xFF;                      // 解码抛异常
@@ -530,6 +546,8 @@ public class Mp3FrameSourceTest {
                         "写明是第几个、抛了什么：" + lines[0]);
                 Expect.isTrue(lines[1].contains("第 20 个 MP3 帧"), "格式不一致的也写：" + lines[1]);
             }
+            // 给用户看的只有固定的一句，出了什么错要从日志里查。"Stream Closed" 是 JDK 读已关闭的文件时给出的
+            Expect.isTrue(log.contains("Stream Closed"), "系统报告的读写错误留下原文，输出：" + log);
         } finally {
             cleanup(file);
             Files.deleteIfExists(directory.resolve("audioplayer-diag.log"));
@@ -537,7 +555,7 @@ public class Mp3FrameSourceTest {
         }
     }
 
-    /** 子进程里跑的：从头读完；再跳到坏帧之后，这次的预热会经过那两个坏帧 */
+    /** 子进程里跑的：从头读完；再跳到坏帧之后，这次的预热会经过那两个坏帧；最后关掉再读，造出一次系统报告的错误 */
     private static void readForDiagnostics(File file) throws IOException {
         try (FrameSource source = FrameSource.open(file)) {
             readToEnd(source);
@@ -545,6 +563,9 @@ public class Mp3FrameSourceTest {
             source.read(new byte[4], 0, 4);
             source.seekFrame(25 * 1152);
             readToEnd(source);
+            source.close();
+            source.seekFrame(0);
+            readUntilFailure(source, new ByteArrayOutputStream());
         }
     }
 

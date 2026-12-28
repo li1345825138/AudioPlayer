@@ -3,6 +3,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
+import java.nio.file.Path;
 
 /**
  * WavFrameSource 的行为测试。
@@ -30,6 +31,7 @@ public class WavFrameSourceTest {
         emptyData();
         readArgumentCheck();
         cutShortWhileOpen();
+        systemReadError();
 
         System.exit(Expect.report(WavFrameSourceTest.class));
     }
@@ -136,31 +138,32 @@ public class WavFrameSourceTest {
         }
     }
 
+    /** 拒绝的原因会原样显示在英文的提示对话框里 */
     private static void rejectNonPcm() throws IOException {
         Expect.section("非 PCM 拒绝");
-        // tag=3 是 IEEE float
-        File wav = writeTemp(wavBytes(3, 8000, 1, 16, 800));
-        try {
-            WavFrameSource.open(wav);
-            Expect.isTrue(false, "float WAV 应被拒绝");
-        } catch (IOException e) {
-            Expect.isTrue(e.getMessage() != null && e.getMessage().contains("PCM"), "拒绝信息说明非 PCM");
-        } finally {
-            cleanup(wav);
-        }
+        // tag=3 是 IEEE float，tag=2 是 ADPCM
+        expectRejected(wavBytes(3, 8000, 1, 32, 800), "WAV format 0x3 is not supported (only linear PCM is)");
+        expectRejected(wavBytes(2, 8000, 1, 16, 800), "WAV format 0x2 is not supported (only linear PCM is)");
+        byte[] extensibleFloat = wavBytes(0xFFFE, 8000, 1, 16, 800);
+        extensibleFloat[EXTENSIBLE_SUBFORMAT_AT] = 3;
+        expectRejected(extensibleFloat, "WAV format 0x3 is not supported (only linear PCM is)");
     }
 
     private static void rejectMalformed() throws IOException {
         Expect.section("坏文件拒绝");
-        Expect.isTrue(tryOpen(new byte[]{0x52, 0x49, 0x46}) != null, "截断的 RIFF 头被拒绝");
+        expectRejected(new byte[]{0x52, 0x49, 0x46}, "This is not a WAV file");
+        expectRejected("OggS  whatever".getBytes(), "This is not a WAV file");
+        expectRejected(concat("RIFF".getBytes(), u32(4), "AVI ".getBytes()), "This is not a WAV file");
 
-        // 不是 RIFF 开头
-        byte[] notWav = "OggS  whatever".getBytes();
-        Expect.isTrue(tryOpen(notWav) != null, "非 RIFF 文件被拒绝");
+        expectRejected(riff(dataChunk(100, 2)), "The WAV file is damaged: its audio format information is missing");
+        expectRejected(riff(fmtChunk(1, 8000, 1, 16)), "The WAV file is damaged: it contains no audio data");
 
-        // 缺 data 块
-        byte[] noData = riff(fmtChunk(1, 8000, 1, 16));
-        Expect.isTrue(tryOpen(noData) != null, "缺少 data 块被拒绝");
+        String invalid = "The WAV file is damaged: its audio format information is invalid";
+        expectRejected(riff(chunk("fmt ", new byte[8]), dataChunk(100, 2)), invalid);
+        expectRejected(riff(chunk("fmt ", concat(u16(0xFFFE), new byte[14])), dataChunk(100, 2)), invalid);
+        expectRejected(riff(fmtChunk(1, 8000, 0, 16), dataChunk(100, 2)), invalid);
+        expectRejected(riff(fmtChunk(1, 0, 1, 16), dataChunk(100, 2)), invalid);
+        expectRejected(riff(fmtChunk(1, 8000, 1, 0), dataChunk(100, 2)), invalid);
     }
 
     private static void oddChunkPad() throws IOException {
@@ -283,7 +286,46 @@ public class WavFrameSourceTest {
         }
     }
 
+    /** 系统给出的文字随系统语言变，不能原样给用户看，换成固定的一句 */
+    private static void systemReadError() throws IOException {
+        Expect.section("系统报告的读写错误");
+        String reason = "The file could not be read: the system reported an error";
+
+        // 名字像曲目、其实是目录：系统不让打开
+        Path directory = Files.createTempDirectory("wavtest");
+        Expect.equal(failureOf(() -> WavFrameSource.open(directory.toFile()).close()), reason, "打不开");
+        Files.delete(directory);
+
+        File wav = writeTemp(wavBytes(1, 8000, 1, 16, 8000));
+        try {
+            WavFrameSource source = WavFrameSource.open(wav);
+            source.close();
+            Expect.equal(failureOf(() -> source.read(new byte[16], 0, 16)), reason, "播放中读不了");
+            // Repeat 的回跳也在播放循环里，失败了同样会显示给用户
+            Expect.equal(failureOf(() -> source.seekFrame(0)), reason, "跳转不了");
+        } finally {
+            cleanup(wav);
+        }
+    }
+
+    private interface FileAction {
+        void run() throws IOException;
+    }
+
+    /** 这个动作抛出的 IOException 的信息，没抛时为 null */
+    private static String failureOf(FileAction action) {
+        try {
+            action.run();
+            return null;
+        } catch (IOException e) {
+            return e.getMessage();
+        }
+    }
+
     // ================= WAV 字节构造 =================
+
+    /** EXTENSIBLE 的子格式在文件里的位置：RIFF 头 12 字节，块头 8 字节，fmt 块体的第 24 字节 */
+    private static final int EXTENSIBLE_SUBFORMAT_AT = 12 + 8 + 24;
 
     /** data 区字节模式：第 i 个字节 = (i*7+13) & 0xFF，seek 断言靠它验证偏移 */
     private static boolean patternMatches(byte[] actual, int dataOffset) {
@@ -365,16 +407,14 @@ public class WavFrameSourceTest {
         return file;
     }
 
-    private static String tryOpen(byte[] content) {
-        File file = null;
-        try {
-            file = writeTemp(content);
-            WavFrameSource.open(file).close();
-            return null;
+    private static void expectRejected(byte[] content, String reason) throws IOException {
+        File file = writeTemp(content);
+        try (WavFrameSource source = WavFrameSource.open(file)) {
+            Expect.isTrue(false, "应被拒绝：" + reason);
         } catch (IOException e) {
-            return e.getMessage();
+            Expect.equal(e.getMessage(), reason, "拒绝的原因");
         } finally {
-            if (file != null) cleanup(file);
+            cleanup(file);
         }
     }
 

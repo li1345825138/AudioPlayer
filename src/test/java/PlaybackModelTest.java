@@ -5,7 +5,7 @@ import java.util.List;
  * 只断言模型对外可见的结果：曲库、选中索引、显示进度。
  * 不断言内部集合类型，不涉及 Swing 组件，不涉及音频输出。
  *
- * 播放状态与"手上留着哪一首"已经移出模型，归播放会话（见 test/PlaybackSessionTest.java）；
+ * 播放状态与"手上留着哪一首"已经移出模型，归播放会话（见 {@link PlaybackSessionTest}）；
  * 「一曲放完不切歌」也不再需要断言——会话根本不认识曲库，切不了。
  *
  * @author li1345825138
