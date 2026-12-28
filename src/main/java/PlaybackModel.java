@@ -1,4 +1,5 @@
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -35,6 +36,11 @@ public class PlaybackModel {
         this.library = new ArrayList<>(tracks);
         this.selectedIndex = -1;
         clearProgress();
+    }
+
+    /** 当前曲库，有序，只读 */
+    public List<Track> getLibrary() {
+        return Collections.unmodifiableList(library);
     }
 
     public int getTrackCount() {
