@@ -28,8 +28,8 @@ final class FakeEngine implements AudioEngine {
 
     private volatile boolean usable = true;
 
-    /** 不为 null 时一出声就以这句话为原因抛异常，用来伪造"引擎坏了" */
-    private volatile String playFailure;
+    /** 不为 null 时一出声就抛出它，用来伪造"引擎坏了" */
+    private volatile Throwable playFailure;
 
     FakeEngine(String trackPath, AudioEngine.Listener listener) {
         this.trackPath = trackPath;
@@ -39,11 +39,11 @@ final class FakeEngine implements AudioEngine {
     @Override
     public void play() {
         calls.add("play");
-        String failure = playFailure;
+        Throwable failure = playFailure;
         if (failure != null) {
             // 与生产适配器同一条契约：出声失败之后这条引擎不再可用，调用方不许复用
             usable = false;
-            throw new IllegalStateException(failure);
+            FakeEngine.<RuntimeException>throwAny(failure);
         }
     }
 
@@ -92,19 +92,36 @@ final class FakeEngine implements AudioEngine {
         listener.finished();
     }
 
-    /** 伪造一次"播到中途失败"，这句话就是失败原因 */
+    /** 伪造一次"播到中途失败"，这句话就是程序写给用户看的原因 */
     void breakDown(String reason) {
+        breakDown(new UserFacingException(reason));
+    }
+
+    /** 伪造一次由任意异常引起的"播到中途失败" */
+    void breakDown(Throwable cause) {
         // 与生产适配器同一条契约：报出来的时候，这条引擎已经不可用
         usable = false;
-        listener.failed(new IOException(reason));
+        listener.failed(cause);
     }
 
     void setUsable(boolean usable) {
         this.usable = usable;
     }
 
+    /** 之后一出声就失败，这句话就是程序写给用户看的原因 */
     void setPlayFailure(String reason) {
-        this.playFailure = reason;
+        setPlayFailure(new UserFacingException(reason));
+    }
+
+    /** 之后一出声就抛出这个异常 */
+    void setPlayFailure(Throwable cause) {
+        this.playFailure = cause;
+    }
+
+    /** 抛出任意一种异常，不管接口有没有声明：真实的引擎里，没料到的那些也不会先声明 */
+    @SuppressWarnings("unchecked")
+    static <T extends Throwable> void throwAny(Throwable cause) throws T {
+        throw (T) cause;
     }
 
     void setProgress(long positionMs, long durationMs) {
@@ -133,13 +150,13 @@ final class FakeEngine implements AudioEngine {
         /** 装载闸门：不为 null 时每次装载都卡在这里，模拟"读盘要几秒" */
         volatile CountDownLatch gate;
 
-        /** 下一次装载以这句话为原因失败，null 表示正常装载。有闸门时先卡在闸门上，放行之后才失败 */
+        /** 下一次装载失败，这句话是程序写给用户看的原因，null 表示正常装载。有闸门时先卡在闸门上，放行之后才失败 */
         volatile String loadFailureNext;
 
         /** 下一次装载出来的是"关过的/坏掉的"引擎 */
         volatile boolean unusableNext;
 
-        /** 下一次装载出来的引擎一出声就以这句话为原因抛异常，null 表示正常出声 */
+        /** 下一次装载出来的引擎一出声就失败，这句话是程序写给用户看的原因，null 表示正常出声 */
         volatile String playFailureNext;
 
         /** 下一次装载出来的曲目总时长（毫秒）。真实引擎装载完就能报出总长 */
@@ -154,15 +171,17 @@ final class FakeEngine implements AudioEngine {
             requested.add(trackPath);
             if (loadFailure != null) {
                 await(waiting);
-                throw new IOException(loadFailure);
+                throw new UserFacingException(loadFailure);
             }
             FakeEngine engine = new FakeEngine(trackPath, listener);
             if (unusableNext) {
                 unusableNext = false;
                 engine.setUsable(false);
             }
-            engine.setPlayFailure(playFailureNext);
-            playFailureNext = null;
+            if (playFailureNext != null) {
+                engine.setPlayFailure(playFailureNext);
+                playFailureNext = null;
+            }
             if (durationNext > 0) {
                 engine.setProgress(0, durationNext);
             }

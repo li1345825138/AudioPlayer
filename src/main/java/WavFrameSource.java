@@ -45,20 +45,16 @@ public final class WavFrameSource implements FrameSource {
      * @return 帧源，读取位置在 data 起点
      */
     public static WavFrameSource open(File file) throws IOException {
+        RandomAccessFile raf = new RandomAccessFile(file, "r");
         try {
-            RandomAccessFile raf = new RandomAccessFile(file, "r");
+            WavHeader header = parseHeader(raf);
+            return new WavFrameSource(raf, header.format, header.dataOffset, header.frames);
+        } catch (IOException | RuntimeException e) {
             try {
-                WavHeader header = parseHeader(raf);
-                return new WavFrameSource(raf, header.format, header.dataOffset, header.frames);
-            } catch (IOException | RuntimeException e) {
-                try {
-                    raf.close();
-                } catch (IOException ignored) {
-                }
-                throw e;
+                raf.close();
+            } catch (IOException ignored) {
             }
-        } catch (IOException e) {
-            throw UnplayableTrackException.from(e);
+            throw e;
         }
     }
 
@@ -83,11 +79,7 @@ public final class WavFrameSource implements FrameSource {
         if (frame < 0) frame = 0;
         if (frame > frames) frame = frames;
         this.position = frame;
-        try {
-            file.seek(dataOffset + frame * format.getFrameSize());
-        } catch (IOException e) {
-            throw UnplayableTrackException.from(e);
-        }
+        file.seek(dataOffset + frame * format.getFrameSize());
     }
 
     /** {@inheritDoc} 不足一帧的尾部残余按末尾处理。 */
@@ -103,15 +95,11 @@ public final class WavFrameSource implements FrameSource {
         int requested = maxFrames * frameSize;
 
         int total = 0;
-        try {
-            while (total < requested) {
-                int read = file.read(buffer, offset + total, requested - total);
-                // 还没到总帧数，文件却没有数据了：打开之后被截短。返回 -1 会被当成正常播完
-                if (read < 0) throw UnplayableTrackException.cutShort();
-                total += read;
-            }
-        } catch (IOException e) {
-            throw UnplayableTrackException.from(e);
+        while (total < requested) {
+            int read = file.read(buffer, offset + total, requested - total);
+            // 还没到总帧数，文件却没有数据了：打开之后被截短。返回 -1 会被当成正常播完
+            if (read < 0) throw UserFacingException.cutShort();
+            total += read;
         }
         position += total / frameSize;
         return total;
@@ -135,13 +123,13 @@ public final class WavFrameSource implements FrameSource {
     private static final int FORMAT_TAG_EXTENSIBLE = 0xFFFE;
 
     private static WavHeader parseHeader(RandomAccessFile raf) throws IOException {
-        if (raf.length() < 12) throw new UnplayableTrackException(NOT_WAV);
+        if (raf.length() < 12) throw new UserFacingException(NOT_WAV);
         byte[] four = new byte[4];
         raf.readFully(four);
-        if (!"RIFF".equals(new String(four))) throw new UnplayableTrackException(NOT_WAV);
+        if (!"RIFF".equals(new String(four))) throw new UserFacingException(NOT_WAV);
         raf.skipBytes(4);   // RIFF 总大小，WAV 不依赖它
         raf.readFully(four);
-        if (!"WAVE".equals(new String(four))) throw new UnplayableTrackException(NOT_WAV);
+        if (!"WAVE".equals(new String(four))) throw new UserFacingException(NOT_WAV);
 
         AudioFormat format = null;
         long dataOffset = -1;
@@ -169,17 +157,17 @@ public final class WavFrameSource implements FrameSource {
             raf.seek(bodyStart + skip);
         }
 
-        if (format == null) throw new UnplayableTrackException("The WAV file is damaged: its audio format information is missing");
-        if (dataOffset < 0) throw new UnplayableTrackException("The WAV file is damaged: it contains no audio data");
+        if (format == null) throw new UserFacingException("The WAV file is damaged: its audio format information is missing");
+        if (dataOffset < 0) throw new UserFacingException("The WAV file is damaged: it contains no audio data");
 
         int frameSize = format.getFrameSize();
-        if (frameSize <= 0) throw new UnplayableTrackException(INVALID_FORMAT);
+        if (frameSize <= 0) throw new UserFacingException(INVALID_FORMAT);
         long frames = dataLength / frameSize;
         return new WavHeader(format, dataOffset, frames);
     }
 
     private static AudioFormat readFormat(RandomAccessFile raf, long size) throws IOException {
-        if (size < 16) throw new UnplayableTrackException(INVALID_FORMAT);
+        if (size < 16) throw new UserFacingException(INVALID_FORMAT);
         int tag = readU16(raf);
         int channels = readU16(raf);
         float rate = readU32(raf);
@@ -190,14 +178,14 @@ public final class WavFrameSource implements FrameSource {
         if (tag == FORMAT_TAG_EXTENSIBLE) {
             // 扩展区：cbSize(2) + validBits(2) + channelMask(4) + SubFormat GUID(16)，
             // GUID 前 2 字节小端是真正的格式标签
-            if (size < 40) throw new UnplayableTrackException(INVALID_FORMAT);
+            if (size < 40) throw new UserFacingException(INVALID_FORMAT);
             raf.skipBytes(8);
             int subTag = readU16(raf);
             requirePcm(subTag);
         } else {
             requirePcm(tag);
         }
-        if (channels <= 0 || rate <= 0) throw new UnplayableTrackException(INVALID_FORMAT);
+        if (channels <= 0 || rate <= 0) throw new UserFacingException(INVALID_FORMAT);
 
         AudioFormat.Encoding encoding = bits == 8
                 ? AudioFormat.Encoding.PCM_UNSIGNED    // WAV 约定：8bit 无符号，16+ 位有符号
@@ -208,14 +196,14 @@ public final class WavFrameSource implements FrameSource {
 
     private static void requirePcm(int tag) throws IOException {
         if (tag != FORMAT_TAG_PCM) {
-            throw new UnplayableTrackException("WAV format 0x" + Integer.toHexString(tag) + " is not supported (only linear PCM is)");
+            throw new UserFacingException("WAV format 0x" + Integer.toHexString(tag) + " is not supported (only linear PCM is)");
         }
     }
 
     private static int readU16(RandomAccessFile raf) throws IOException {
         int lo = raf.read();
         int hi = raf.read();
-        if (hi < 0) throw UnplayableTrackException.cutShort();
+        if (hi < 0) throw UserFacingException.cutShort();
         return (hi << 8) | lo;
     }
 
@@ -224,7 +212,7 @@ public final class WavFrameSource implements FrameSource {
         long b1 = raf.read();
         long b2 = raf.read();
         long b3 = raf.read();
-        if (b3 < 0) throw UnplayableTrackException.cutShort();
+        if (b3 < 0) throw UserFacingException.cutShort();
         return (b3 << 24) | (b2 << 16) | (b1 << 8) | b0;
     }
 }

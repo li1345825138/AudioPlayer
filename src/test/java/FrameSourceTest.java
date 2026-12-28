@@ -38,7 +38,7 @@ public class FrameSourceTest {
         File file = writeWav(fileName);
         try (FrameSource source = FrameSource.open(file)) {
             Expect.isTrue(false, fileName + " 应被拒绝");
-        } catch (IOException e) {
+        } catch (UserFacingException e) {
             Expect.equal(e.getMessage(), "Unsupported audio file type: " + fileName, fileName + " 的拒绝原因");
         } finally {
             cleanup(file);

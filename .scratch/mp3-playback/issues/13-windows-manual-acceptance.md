@@ -15,3 +15,7 @@
 - [ ] 播放失败的各种情况都弹出了提示，程序没有退出
 - [ ] 未通过的项逐条记录在本文件的 `## Comments` 下，写明现象与复现步骤
 - [ ] 全部通过后，任务分支可以合并
+
+## Comments
+
+- 2026-12-28：清单新增 C7、E6、G12、G13、G14 五项，并改了 I2，来自播放引擎加固那一轮（`.scratch/playback-hardening/issues/05-windows-checklist-additions.md`）。验收时一并执行，要用那一轮改动合入之后的构建。

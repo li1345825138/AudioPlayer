@@ -53,8 +53,8 @@ public final class Mp3FrameIndex {
      * 扫描 MP3 文件，建立索引。
      * @param file MP3 文件
      * @return 至少含一个 MP3 帧的索引
-     * @throws UnplayableTrackException 文件里没有 MP3 音频，或者是不受支持的格式
-     * @throws IOException 读文件时系统报告的错误，原样抛出，由 {@link Mp3FrameSource#open} 换成给用户看的原因
+     * @throws UserFacingException 文件里没有 MP3 音频，或者是不受支持的格式
+     * @throws IOException 读文件时系统报告的错误
      */
     public static Mp3FrameIndex scan(File file) throws IOException {
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
@@ -191,11 +191,7 @@ public final class Mp3FrameIndex {
             Header previous = null;     // 恰好在 position 处结束的那个 MP3 帧；正在重新同步时为 null
             while (position + HEADER_BYTES <= end) {
                 Header header = Header.parse(intAt(position));
-                // 已经有音频之后，不受支持的与非法的 MP3 帧头一样跳过；在那之前要认出来，好说明拒绝的原因
-                boolean real = header != null && (first == null || header.supported())
-                        && (header.freeFormat() ? isFreeFormatStream(position, header)
-                                                : isReal(position, header, first, previous));
-                if (!real) {
+                if (!isReal(position, header, first, previous)) {
                     position++;
                     previous = null;
                     continue;
@@ -210,7 +206,7 @@ public final class Mp3FrameIndex {
                 position += header.length();
                 previous = header;
             }
-            if (first == null) throw new UnplayableTrackException("No MP3 audio found in this file");
+            if (first == null) throw new UserFacingException("No MP3 audio found in this file");
             return new Mp3FrameIndex(first, Arrays.copyOf(offsets, count), Arrays.copyOf(lengths, count), mismatched);
         }
 
@@ -218,17 +214,23 @@ public final class Mp3FrameIndex {
          * position 处的 MP3 帧头是真的，还是主数据或垃圾数据里碰巧长得像。
          * 接在上一个 MP3 帧之后且格式相同就算数；否则它是一个新的同步点，
          * 按它的长度推出的下一个位置上还得有格式一致的 MP3 帧头来印证。
+         * @param header position 处的 MP3 帧头，那里的 4 个字节不合法时为 null
          * @param first 第一个音频 MP3 帧，还没找到时为 null
          * @param previous 恰好在 position 处结束的那个 MP3 帧，没有时为 null
          */
         private boolean isReal(long position, Header header, Header first, Header previous) throws IOException {
+            if (header == null) return false;
+            // 已经有音频之后，不受支持的与非法的 MP3 帧头一样跳过；在那之前要认出来，好说明拒绝的原因
+            if (first != null && !header.supported()) return false;
+            if (header.freeFormat()) return isFreeFormatStream(position, header);
+
             long next = position + header.length();
             if (next > end) return false;       // 被截断，不是完整的 MP3 帧
             if (header.sameFormat(previous)) return true;
             if (first == null) return isConfirmed(position, header, header.length(), FIRST_SYNC_HEADERS);
-            return isConfirmed(position, header, header.length(), 1)
-                    // 格式不同的 MP3 帧可以只有一个，夹在同一首曲目中间：这时后面的与前一个一致
-                    || previous != null && previous.sameFormat(Header.parse(intAt(next)));
+            if (isConfirmed(position, header, header.length(), 1)) return true;
+            // 格式不同的 MP3 帧可以只有一个，夹在同一首曲目中间：这时后面的与前一个一致
+            return previous != null && previous.sameFormat(Header.parse(intAt(next)));
         }
 
         /**
@@ -280,10 +282,10 @@ public final class Mp3FrameIndex {
         /** 原因会原样显示在英文的提示对话框里 */
         private static void rejectUnsupported(Header header) throws IOException {
             if (header.layer != 3) {
-                throw new UnplayableTrackException("MPEG Layer " + (header.layer == 1 ? "I" : "II")
+                throw new UserFacingException("MPEG Layer " + (header.layer == 1 ? "I" : "II")
                         + " audio is not supported (only Layer III is)");
             }
-            if (header.freeFormat()) throw new UnplayableTrackException("Free-format MP3 is not supported");
+            if (header.freeFormat()) throw new UserFacingException("Free-format MP3 is not supported");
         }
 
         /** 开头的 ID3v2 标签之后的位置，没有标签时为 0。可以连着有几个。标签里可以有封面图，不能在里面找 MP3 帧头 */

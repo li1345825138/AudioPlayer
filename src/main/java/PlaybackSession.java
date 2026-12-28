@@ -1,3 +1,4 @@
+import java.io.IOException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -42,6 +43,12 @@ public final class PlaybackSession {
 
     /** 进度刷新间隔。200ms 足够让进度条看起来是连续的 */
     private static final long TICK_MS = 200;
+
+    /** 读盘失败时给用户看的原因。系统给出的文字随系统语言变，在中文 Windows 上是中文，所以换成固定的一句 */
+    private static final String READ_FAILED = "The file could not be read: the system reported an error";
+
+    /** 程序没料到的错误给用户看的原因 */
+    private static final String UNEXPECTED = "The player ran into an unexpected error";
 
     private final AudioEngineFactory engines;
 
@@ -223,13 +230,17 @@ public final class PlaybackSession {
 
     /** 装载一首（开帧源与音频线）。要碰音频设备，所以整段都在命令线程上 */
     private void load(String trackPath, Object ticket) {
+        synchronized (lock) {
+            // 排队期间已被停止或切歌取代：不装载。连按切歌时，被跳过的那几首就不耽误最后选中的那一首
+            if (ticket != generation) return;
+        }
         AudioEngine created;
         EngineEvents events = new EngineEvents(trackPath);
         try {
             created = engines.create(trackPath, events);
         } catch (Throwable t) {
             Diag.log("装载失败 " + trackPath, t);
-            abandon(ticket, trackPath, reasonOf(t));
+            abandon(ticket, trackPath, t);
             return;
         }
         boolean superseded;
@@ -252,7 +263,7 @@ public final class PlaybackSession {
         }
         if (!created.isUsable()) {
             Diag.log("引擎装载后不可用 " + trackPath);
-            abandon(ticket, trackPath, "The audio output is not available");
+            abandon(ticket, trackPath, new UserFacingException("The audio output is not available"));
             return;
         }
         // 在命令线程上读一次总时长（与其它引擎操作同一根线程），收尾时就不必再去问引擎
@@ -314,7 +325,7 @@ public final class PlaybackSession {
                 ticket = generation;
             }
             Diag.log("播放中途失败 " + trackPath, cause);
-            abandon(ticket, trackPath, reasonOf(cause));
+            abandon(ticket, trackPath, cause);
         }
 
         /** 报事的这条引擎是否还是手上那一条。调用方需持有 lock */
@@ -326,7 +337,7 @@ public final class PlaybackSession {
     /** 出声失败：收尾一次，别把界面留在"播放中" */
     private void soundFailed(Object ticket, String trackPath, Throwable t) {
         Diag.log("出声失败 " + trackPath, t);
-        abandon(ticket, trackPath, reasonOf(t));
+        abandon(ticket, trackPath, t);
     }
 
     /**
@@ -334,7 +345,7 @@ public final class PlaybackSession {
      * 回到停止，并把原因报出去。手上那一条（如果有）已经不可用，当场放掉，下次播放重新装载。
      * 已被停止或切歌取代的那一次什么都不做：收尾早已由取代它的那个动作做过，用户也不关心它了。
      */
-    private void abandon(Object ticket, String trackPath, String reason) {
+    private void abandon(Object ticket, String trackPath, Throwable cause) {
         AudioEngine broken;
         long duration;
         synchronized (lock) {
@@ -347,13 +358,16 @@ public final class PlaybackSession {
         }
         if (broken != null) commands.execute(broken::close);
         notifyStopped(duration);
-        observer.playbackFailed(trackPath, reason);
+        observer.playbackFailed(trackPath, reasonOf(cause));
     }
 
-    /** 异常里写给用户看的那句原因。没带信息的异常退回类名，总比提示里空着强 */
-    private static String reasonOf(Throwable t) {
-        String message = t.getMessage();
-        return message == null || message.isBlank() ? t.getClass().getSimpleName() : message;
+    /**
+     * 播放失败时给用户看的原因，全程序只在这里决定。
+     * 只有程序自己写给用户看的才原样显示，其余的换成固定的句子；换掉的原文由各个失败入口写进诊断日志。
+     */
+    private static String reasonOf(Throwable cause) {
+        if (cause instanceof UserFacingException) return cause.getMessage();
+        return cause instanceof IOException ? READ_FAILED : UNEXPECTED;
     }
 
     /**

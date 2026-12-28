@@ -18,7 +18,8 @@ public interface AudioEngineFactory {
      * @param listener 引擎侧事件（自己播完 / 播到中途失败）
      * @return 已经装载好的引擎
      * @throws IOException 装载失败：文件损坏、格式不受支持，或音频设备打不开。
-     *                     异常信息就是失败原因，会原样显示给用户，所以要用英文写成用户看得懂的一句话
+     *                     想让用户看到具体的原因，就用 {@link UserFacingException} 抛；
+     *                     其它异常照原样抛出，不必转换，给用户看什么由播放会话决定
      */
     AudioEngine create(String trackPath, AudioEngine.Listener listener) throws IOException;
 }

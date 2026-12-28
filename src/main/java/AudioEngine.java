@@ -1,3 +1,5 @@
+import java.io.IOException;
+
 /**
  * 音频引擎：播放会话与音频设备之间的那道接缝。
  *
@@ -23,13 +25,16 @@ public interface AudioEngine {
 
         /**
          * 播到中途无法继续，停下了（例如读盘失败）。报出来时 {@link #isUsable()} 已经是 false。
-         * @param cause 失败的原因。异常信息会原样显示给用户，与装载失败同一条约定
+         * @param cause 失败的原因，与装载失败同一条约定：见 {@link AudioEngineFactory#create}
          */
         void failed(Throwable cause);
     }
 
-    /** 从当前位置出声。首次播放与暂停后续播是同一个动作 */
-    void play();
+    /**
+     * 从当前位置出声。首次播放与暂停后续播是同一个动作。
+     * @throws IOException 出不了声，与装载失败同一条约定：见 {@link AudioEngineFactory#create}
+     */
+    void play() throws IOException;
 
     /** 暂停，保留播放位置 */
     void pause();
