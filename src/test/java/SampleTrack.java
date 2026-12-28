@@ -32,7 +32,7 @@ final class SampleTrack {
     /** 44100Hz 双声道 128kbps 的有声 MP3，每个 MP3 帧解出 1152 帧。左右声道的音量按不同的周期变，各 MP3 帧互不相同 */
     static File mp3(int mp3Frames) throws IOException {
         byte[][] parts = new byte[mp3Frames][];
-        for (int i = 0; i < mp3Frames; i++) parts[i] = audibleMp3Frame(160 + i % 37, 163 + i % 31);
+        for (int i = 0; i < mp3Frames; i++) parts[i] = AudibleMp3.mp3Frame(44100, 2, 128, 0, 160 + i % 37, 163 + i % 31);
         return TempFiles.write(".mp3", parts);
     }
 
@@ -43,29 +43,6 @@ final class SampleTrack {
             byte[] buffer = new byte[source.format().getFrameSize() * 1000];
             for (int read; (read = source.read(buffer, 0, buffer.length)) != -1; ) all.write(buffer, 0, read);
             return all.toByteArray();
-        }
-    }
-
-    /**
-     * 与 Mp3FrameSourceTest 里造有声 MP3 帧的办法相同，只留这一种格式，也不借用比特储备：
-     * 在静音 MP3 帧的边信息里给每个颗粒一对不为零的谱线，音量由增益决定，主数据仍然全零。
-     */
-    private static byte[] audibleMp3Frame(int left, int right) {
-        byte[] mp3Frame = SilentMp3.mp3Frame(44100, 2, 128);
-        // MP3 帧头 32 位、边信息的公共部分 20 位，之后两个颗粒的左右声道依次各占 59 位
-        for (int i = 0; i < 4; i++) {
-            int at = 32 + 20 + i * 59;
-            put(mp3Frame, at, 12, 5);                               // 主数据的位数
-            put(mp3Frame, at + 12, 9, 1);                           // 用哈夫曼表编码的谱线有几对
-            put(mp3Frame, at + 21, 8, i % 2 == 0 ? left : right);   // 增益
-            put(mp3Frame, at + 34, 5, 1);                           // 1 号哈夫曼表
-        }
-        return mp3Frame;
-    }
-
-    private static void put(byte[] bytes, int at, int width, int value) {
-        for (int i = 0; i < width; i++) {
-            if ((value >>> width - 1 - i & 1) != 0) bytes[(at + i) / 8] |= (byte) (0x80 >> (at + i) % 8);
         }
     }
 
