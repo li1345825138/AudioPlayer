@@ -57,8 +57,16 @@ public final class SilentMp3 {
      * @param marker "Xing"（可变码率）或 "Info"（固定码率）
      */
     public static byte[] xingMp3Frame(String marker, int rate, int channels, int kbps) {
-        int sideInfo = rate >= 32000 ? (channels == 1 ? 17 : 32) : (channels == 1 ? 9 : 17);
-        return withMarker(marker, mp3Frame(rate, channels, kbps), 4 + sideInfo);
+        return withMarker(marker, mp3Frame(rate, channels, kbps), 4 + sideInfoLength(rate, channels));
+    }
+
+    /**
+     * 边信息的字节数，它紧跟在 4 字节的 MP3 帧头之后。
+     * 按 MPEG 规定另写一遍，故意不调用生产代码里的那一份：那边算错时，断言不能跟着一起错。
+     */
+    public static int sideInfoLength(int rate, int channels) {
+        if (rate >= 32000) return channels == 1 ? 17 : 32;
+        return channels == 1 ? 9 : 17;
     }
 
     /** 只装元数据、带 VBRI 标记的 MP3 帧：标记固定在 MP3 帧头之后 32 字节处，与 MPEG 版本、声道数无关 */

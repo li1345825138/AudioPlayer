@@ -382,7 +382,7 @@ public class Mp3FrameSourceTest {
         Expect.section("主数据被破坏");
         for (int rate : new int[]{44100, 22050}) {
             byte[][] song = melody(30, rate, 2, 64);
-            int body = 4 + (rate == 44100 ? 32 : 17);
+            int body = 4 + SilentMp3.sideInfoLength(rate, 2);
             Random random = new Random(1);
             for (int i = 5; i < 25; i += 3) {
                 for (int at = body; at < song[i].length; at++) song[i][at] = (byte) random.nextInt(256);
@@ -616,14 +616,13 @@ public class Mp3FrameSourceTest {
      */
     private static byte[][] melody(int count, int rate, int channels, int... kbps) {
         boolean mpeg1 = rate >= 32000;
-        int sideInfo = mpeg1 ? (channels == 1 ? 17 : 32) : (channels == 1 ? 9 : 17);
         int used = ((mpeg1 ? 2 : 1) * channels * MAIN_DATA_BITS + 7) / 8;     // 一个 MP3 帧的主数据实际占的字节数
         byte[][] mp3Frames = new byte[count][];
         int free = 0;       // 前面的 MP3 帧里还没人用的字节数
         for (int i = 0; i < count; i++) {
             int borrowed = Math.min(free, mpeg1 ? 511 : 255);
             mp3Frames[i] = audible(rate, channels, kbps[i % kbps.length], borrowed, 160 + i % 37, 163 + i % 31);
-            free = borrowed + mp3Frames[i].length - 4 - sideInfo - used;
+            free = borrowed + mp3Frames[i].length - 4 - SilentMp3.sideInfoLength(rate, channels) - used;
         }
         return mp3Frames;
     }
