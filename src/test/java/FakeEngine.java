@@ -1,3 +1,4 @@
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -27,8 +28,8 @@ final class FakeEngine implements AudioEngine {
 
     private volatile boolean usable = true;
 
-    /** 出声就抛异常，用来伪造"引擎坏了" */
-    private volatile boolean failPlay;
+    /** 不为 null 时一出声就以这句话为原因抛异常，用来伪造"引擎坏了" */
+    private volatile String playFailure;
 
     FakeEngine(String trackPath, AudioEngine.Listener listener) {
         this.trackPath = trackPath;
@@ -38,10 +39,11 @@ final class FakeEngine implements AudioEngine {
     @Override
     public void play() {
         calls.add("play");
-        if (failPlay) {
+        String failure = playFailure;
+        if (failure != null) {
             // 与生产适配器同一条契约：出声失败之后这条引擎不再可用，调用方不许复用
             usable = false;
-            throw new IllegalStateException("出声失败");
+            throw new IllegalStateException(failure);
         }
     }
 
@@ -94,8 +96,8 @@ final class FakeEngine implements AudioEngine {
         this.usable = usable;
     }
 
-    void setFailPlay(boolean failPlay) {
-        this.failPlay = failPlay;
+    void setPlayFailure(String reason) {
+        this.playFailure = reason;
     }
 
     void setProgress(long positionMs, long durationMs) {
@@ -124,47 +126,51 @@ final class FakeEngine implements AudioEngine {
         /** 装载闸门：不为 null 时每次装载都卡在这里，模拟"读盘要几秒" */
         volatile CountDownLatch gate;
 
-        /** 下一次装载抛异常 */
-        volatile boolean failNext;
+        /** 下一次装载以这句话为原因失败，null 表示正常装载。有闸门时先卡在闸门上，放行之后才失败 */
+        volatile String loadFailureNext;
 
         /** 下一次装载出来的是"关过的/坏掉的"引擎 */
         volatile boolean unusableNext;
 
-        /** 下一次装载出来的引擎一出声就抛异常 */
-        volatile boolean failPlayNext;
+        /** 下一次装载出来的引擎一出声就以这句话为原因抛异常，null 表示正常出声 */
+        volatile String playFailureNext;
 
         /** 下一次装载出来的曲目总时长（毫秒）。真实引擎装载完就能报出总长 */
         volatile long durationNext;
 
         @Override
-        public AudioEngine create(String trackPath, AudioEngine.Listener listener) {
+        public AudioEngine create(String trackPath, AudioEngine.Listener listener) throws IOException {
+            // 先把编排读走再登记请求：测试看到请求之后就可能去改闸门，不能影响这一次
+            String loadFailure = loadFailureNext;
+            loadFailureNext = null;
+            CountDownLatch waiting = gate;
             requested.add(trackPath);
-            if (failNext) {
-                failNext = false;
-                throw new IllegalStateException("装载失败");
+            if (loadFailure != null) {
+                await(waiting);
+                throw new IOException(loadFailure);
             }
             FakeEngine engine = new FakeEngine(trackPath, listener);
             if (unusableNext) {
                 unusableNext = false;
                 engine.setUsable(false);
             }
-            if (failPlayNext) {
-                failPlayNext = false;
-                engine.setFailPlay(true);
-            }
+            engine.setPlayFailure(playFailureNext);
+            playFailureNext = null;
             if (durationNext > 0) {
                 engine.setProgress(0, durationNext);
             }
             created.add(engine);
-            CountDownLatch waiting = gate;
-            if (waiting != null) {
-                try {
-                    waiting.await(5, TimeUnit.SECONDS);
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-            }
+            await(waiting);
             return engine;
+        }
+
+        private static void await(CountDownLatch gate) {
+            if (gate == null) return;
+            try {
+                gate.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
         }
 
         int count() {

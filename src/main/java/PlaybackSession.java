@@ -29,6 +29,15 @@ public final class PlaybackSession {
 
         /** 进度变了。停止与播完也会报一次，位置归零 */
         void progressChanged(Progress progress);
+
+        /**
+         * 播放失败：这一次播放会话不是因为用户操作、也不是因为曲目播完而结束。
+         * 每次失败恰好报一次，并且排在"回到停止、进度归零"那两条通知之后。
+         * 已被停止或切歌取代的那一次失败了不报——用户想听的已经不是它。
+         * @param trackPath 没播成的那首曲目的文件路径
+         * @param reason 为什么播不了，写给用户看的英文
+         */
+        void playbackFailed(String trackPath, String reason);
     }
 
     /** 进度刷新间隔。200ms 足够让进度条看起来是连续的 */
@@ -123,7 +132,7 @@ public final class PlaybackSession {
                     if (!resume) reusable.rewind();
                     reusable.play();
                 } catch (Throwable t) {
-                    playbackFailed(ticket, t);
+                    soundFailed(ticket, trackPath, t);
                     return;
                 }
                 startTicking(ticket);
@@ -219,7 +228,7 @@ public final class PlaybackSession {
             created = engines.create(trackPath, this::onEngineStopped);
         } catch (Throwable t) {
             Diag.log("装载失败 " + trackPath, t);
-            abandon(ticket);
+            abandon(ticket, trackPath, reasonOf(t));
             return;
         }
         boolean superseded;
@@ -241,7 +250,7 @@ public final class PlaybackSession {
         }
         if (!created.isUsable()) {
             Diag.log("引擎装载后不可用 " + trackPath);
-            abandon(ticket);
+            abandon(ticket, trackPath, "The audio output is not available");
             return;
         }
         // 在命令线程上读一次总时长（与其它引擎操作同一根线程），收尾时就不必再去问引擎
@@ -260,7 +269,7 @@ public final class PlaybackSession {
             if (wantRepeat) created.setRepeat(true);
             created.play();
         } catch (Throwable t) {
-            playbackFailed(ticket, t);
+            soundFailed(ticket, trackPath, t);
             return;
         }
         startTicking(ticket);
@@ -279,24 +288,36 @@ public final class PlaybackSession {
     }
 
     /** 出声失败：收尾一次，别把界面留在"播放中" */
-    private void playbackFailed(Object ticket, Throwable t) {
-        Diag.log("出声失败", t);
-        abandon(ticket);
+    private void soundFailed(Object ticket, String trackPath, Throwable t) {
+        Diag.log("出声失败 " + trackPath, t);
+        abandon(ticket, trackPath, reasonOf(t));
     }
 
     /**
-     * 这次播放没能跑起来（装载失败、引擎不可用、出声失败）：收尾一次。
-     * 手上那一条（如果有）**留着不关**：它已经不可用，下次播放会把它换掉并在那时关掉。
-     * 在这里直接 close 有可能撞上适配器里"关流失败就退出进程"的既有行为。
+     * 这次播放没能跑起来（装载失败、引擎不可用、出声失败）：回到停止，并把原因报出去。
+     * 手上那一条（如果有）已经不可用，当场放掉，下次播放重新装载。
+     * 已被停止或切歌取代的启动什么都不做：收尾早已由取代它的那个动作做过，用户也不关心它了。
      */
-    private void abandon(Object ticket) {
+    private void abandon(Object ticket, String trackPath, String reason) {
+        AudioEngine broken;
         long duration;
         synchronized (lock) {
             if (ticket != generation) return;
             endGeneration();
+            broken = engine;
+            engine = null;
+            engineTrack = null;
             duration = knownDurationMs;
         }
+        if (broken != null) commands.execute(broken::close);
         notifyStopped(duration);
+        observer.playbackFailed(trackPath, reason);
+    }
+
+    /** 异常里写给用户看的那句原因。没带信息的异常退回类名，总比提示里空着强 */
+    private static String reasonOf(Throwable t) {
+        String message = t.getMessage();
+        return message == null || message.isBlank() ? t.getClass().getSimpleName() : message;
     }
 
     /**

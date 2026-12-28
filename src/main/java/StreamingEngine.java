@@ -3,6 +3,7 @@ import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.LineUnavailableException;
 import javax.sound.sampled.SourceDataLine;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 
 /**
@@ -17,7 +18,7 @@ import java.io.IOException;
  * {@link #seek(long)} / {@link #rewind()} 会先让那根线程退出再动音频线，
  * 出声期间不会有第二个写者。
  *
- * 装载失败与关闭失败仍然 System.exit(-1)（既有行为，原样保留在这里）。
+ * 任何失败都不退出进程：装载失败把原因抛给调用方，关闭失败只写诊断日志。
  *
  * @author li1345825138
  * @date 11/20/2026
@@ -77,46 +78,39 @@ public final class StreamingEngine implements AudioEngine {
      * @param trackPath 曲目文件路径
      * @param listener 引擎侧事件（曲目播完 / 被外力停）的去处
      * @return 已经装载好的引擎
+     * @throws IOException 装载失败，异常信息是写给用户看的原因
      */
-    public static StreamingEngine open(String trackPath, AudioEngine.Listener listener) {
+    public static StreamingEngine open(String trackPath, AudioEngine.Listener listener) throws IOException {
         long start = System.currentTimeMillis();
-        try {
-            StreamingEngine engine = openLine(trackPath, listener);
-            Diag.log("加载完成 " + trackPath + "，耗时 " + (System.currentTimeMillis() - start) + "ms"
-                    + "，读缓冲 " + bufferBytes(engine.source.format()) / 1024 + "KB");
-            return engine;
-        } catch (Exception e) {
-            Diag.log("加载音频失败 " + trackPath, e);
-            System.err.println("Exception occur on initial the Audio Stream");
-            System.exit(-1);
-            throw new IllegalStateException(e);     // exit 不会返回，这句只为让编译器知道
-        } catch (Throwable t) {
-            // 只捕 Exception 会漏掉 OutOfMemoryError：那样异常会直接掀掉工作线程，
-            // 界面还停在"播放中"，看不出任何征兆
-            Diag.log("加载音频抛出非 Exception 错误 " + trackPath, t);
-            throw t;
-        }
+        // 系统给的"找不到文件"随系统语言变，这一种最常见（曲目被删了还没刷新曲库），自己说清楚
+        if (!new File(trackPath).isFile()) throw new FileNotFoundException("The file is missing: " + trackPath);
+        StreamingEngine engine = openLine(trackPath, listener);
+        Diag.log("加载完成 " + trackPath + "，耗时 " + (System.currentTimeMillis() - start) + "ms"
+                + "，读缓冲 " + bufferBytes(engine.source.format()) / 1024 + "KB");
+        return engine;
     }
 
     /** 开帧源与音频线。帧源拿到而线拿不到时把帧源一起收掉，别留半个打开的文件 */
-    private static StreamingEngine openLine(String trackPath, AudioEngine.Listener listener)
-            throws IOException, LineUnavailableException {
+    private static StreamingEngine openLine(String trackPath, AudioEngine.Listener listener) throws IOException {
         FrameSource opened = FrameSource.open(new File(trackPath));
         AudioFormat format = opened.format();
         try {
             SourceDataLine line = AudioSystem.getSourceDataLine(format);
             line.open(format, bufferBytes(format));
             return new StreamingEngine(opened, line, listener);
-        } catch (LineUnavailableException | IllegalArgumentException e) {
+        } catch (LineUnavailableException | RuntimeException e) {
             closeQuietly(opened);
-            throw e;
+            Diag.log("打开音频线失败 " + trackPath, e);
+            // 说清楚问题在设备这一头，别让用户以为是文件坏了
+            throw new IOException("The audio output device could not be opened for " + format, e);
         }
     }
 
     @Override
     public void play() {
         synchronized (lock) {
-            if (closed || failed) return;
+            // 不能悄悄返回：调用方会以为已经在播，界面停在"播放中"却没有声音
+            if (closed || failed) throw new IllegalStateException("The audio output is no longer available");
             halted = false;
             try {
                 // 先让线转起来：暂停后继续只是重新 start，线的缓冲与计数都不动
@@ -237,8 +231,7 @@ public final class StreamingEngine implements AudioEngine {
     @Override
     public void close() {
         synchronized (lock) {
-            // 幂等：被取代的启动与取而代之的停止可能都会来关同一个引擎，
-            // 第二次关闭抛异常会走到下面的 System.exit(-1)，把整个程序带走
+            // 幂等：被取代的启动与取而代之的停止可能都会来关同一个引擎
             if (this.closed) return;
             this.closed = true;
             this.halted = true;
@@ -247,11 +240,14 @@ public final class StreamingEngine implements AudioEngine {
         try {
             stopPlayer();
             this.line.close();
-            this.source.close();
         } catch (Exception e) {
-            Diag.log("关闭音频流失败", e);
-            System.err.println("Exception occur on stop music");
-            System.exit(-1);
+            Diag.log("关闭音频线失败", e);
+        }
+        // 音频线关不掉也要把文件放掉：程序会继续跑，漏掉的句柄会一直占着这首曲目
+        try {
+            this.source.close();
+        } catch (IOException e) {
+            Diag.log("关闭曲目文件失败", e);
         }
     }
 
