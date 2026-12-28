@@ -22,9 +22,6 @@ import java.util.concurrent.TimeUnit;
  */
 public class PlaybackFailureReasonTest {
 
-    /** 等通知到达用的上限。替身上都是毫秒级的，3 秒只是防挂死 */
-    private static final long WAIT_MS = 3000;
-
     private static final String FAIL_FOR_LOG = "fail-for-log";
 
     private static final String READ_FAILED = "The file could not be read: the system reported an error";
@@ -149,7 +146,7 @@ public class PlaybackFailureReasonTest {
             return engine;
         });
         if (stage == Stage.播到中途) {
-            notices.sounding.get(WAIT_MS, TimeUnit.MILLISECONDS);
+            notices.sounding.get(Await.LIMIT_MS, TimeUnit.MILLISECONDS);
             loaded.join().breakDown(cause);
         }
         return notices.reason();
@@ -195,7 +192,7 @@ public class PlaybackFailureReasonTest {
 
         /** 等到播放失败的通知，返回其中的原因；一直没有则为 null */
         private String reason() {
-            return failure.completeOnTimeout(null, WAIT_MS, TimeUnit.MILLISECONDS).join();
+            return failure.completeOnTimeout(null, Await.LIMIT_MS, TimeUnit.MILLISECONDS).join();
         }
     }
 }

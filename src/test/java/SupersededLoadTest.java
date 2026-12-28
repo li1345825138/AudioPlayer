@@ -2,7 +2,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
-import java.util.function.BooleanSupplier;
 
 /**
  * 被取代的启动不再装载：排到装载之前就已被停止或切歌取代的那一次，不向引擎工厂请求装载。
@@ -15,9 +14,6 @@ import java.util.function.BooleanSupplier;
  * @date 12/28/2026
  */
 public class SupersededLoadTest {
-
-    /** 等异步动作落地用的上限，只是防挂死 */
-    private static final long WAIT_MS = 3000;
 
     public static void main(String[] args) {
         stoppedBeforeLoadingIsNeverLoaded();
@@ -39,7 +35,7 @@ public class SupersededLoadTest {
         session.stop();
         gate.countDown();
 
-        Expect.isTrue(waitUntil(() -> engines.at(0).count("close") == 1), "排队的启动都已处理完");
+        Expect.isTrue(Await.until(() -> engines.at(0).count("close") == 1), "排队的启动都已处理完");
         Expect.equal(List.copyOf(engines.requested), List.of("first.wav"), "已被停止的那一首不请求装载");
         Expect.equal(session.state(), PlaybackState.Stopped, "仍是停止");
     }
@@ -57,10 +53,10 @@ public class SupersededLoadTest {
         session.play("d.mp3");
         gate.countDown();
 
-        Expect.isTrue(waitUntil(() -> engines.count() > 1 && last(engines).count("play") == 1), "最后选中的那一首出声");
+        Expect.isTrue(Await.until(() -> engines.count() > 1 && last(engines).count("play") == 1), "最后选中的那一首出声");
         Expect.equal(List.copyOf(engines.requested), List.of("first.wav", "d.mp3"), "中间被跳过的几首都不请求装载");
         // 第一首的装载在切歌之前就已经开始，不中断它，装载完成后才关掉
-        Expect.isTrue(waitUntil(() -> engines.at(0).count("close") == 1), "已经开始装载的那一首装载完成后被关掉");
+        Expect.isTrue(Await.until(() -> engines.at(0).count("close") == 1), "已经开始装载的那一首装载完成后被关掉");
         Expect.equal(engines.at(0).count("play"), 0, "它从不出声");
         Expect.equal(last(engines).count("close"), 0, "最后选中的那一首留在手上");
         Expect.equal(session.state(), PlaybackState.Playing, "仍在播放");
@@ -84,7 +80,7 @@ public class SupersededLoadTest {
         session.play("b.wav");
         gate.countDown();
 
-        Expect.isTrue(waitUntil(() -> engines.count() == 2 && engines.at(1).count("play") == 1), "切到的那一首正常出声");
+        Expect.isTrue(Await.until(() -> engines.count() == 2 && engines.at(1).count("play") == 1), "切到的那一首正常出声");
         Expect.equal(List.copyOf(engines.requested), List.of("first.wav", "b.wav"), "打不开的那一首根本没有去装载");
         Expect.equal(recorder.failures(), List.of(), "被跳过的曲目不产生播放失败提示");
         Expect.equal(session.state(), PlaybackState.Playing, "仍在播放");
@@ -101,7 +97,7 @@ public class SupersededLoadTest {
         session.stop();
         gate.countDown();
 
-        Expect.isTrue(waitUntil(() -> engines.at(0).count("close") == 1), "装载完成后被关掉");
+        Expect.isTrue(Await.until(() -> engines.at(0).count("close") == 1), "装载完成后被关掉");
         Expect.equal(engines.at(0).count("play"), 0, "不出声");
         Expect.equal(recorder.failures(), List.of(), "不提示");
         Expect.equal(recorder.count(PlaybackState.Stopped), 1, "停止只报用户按下的那一次");
@@ -119,12 +115,12 @@ public class SupersededLoadTest {
         gate.countDown();
 
         // 第一首的 close 排在这一首的装载之后，等到它就说明这一首已经装载完
-        Expect.isTrue(waitUntil(() -> engines.at(0).count("close") == 1), "排队的启动都已处理完");
+        Expect.isTrue(Await.until(() -> engines.at(0).count("close") == 1), "排队的启动都已处理完");
         Expect.equal(List.copyOf(engines.requested), List.of("first.wav", "a.wav"), "没有被取代，照常装载");
         Expect.equal(last(engines).count("play"), 0, "暂停中不出声");
 
         session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> last(engines).count("play") == 1), "再按播放就出声");
+        Expect.isTrue(Await.until(() -> last(engines).count("play") == 1), "再按播放就出声");
         Expect.equal(engines.count(), 2, "已经在手上，不重新装载");
     }
 
@@ -135,7 +131,7 @@ public class SupersededLoadTest {
         CountDownLatch gate = new CountDownLatch(1);
         engines.gate = gate;
         session.play("first.wav");
-        Expect.isTrue(waitUntil(() -> engines.count() == 1), "第一首已经开始装载");
+        Expect.isTrue(Await.until(() -> engines.count() == 1), "第一首已经开始装载");
         engines.gate = null;
         return gate;
     }
@@ -177,20 +173,5 @@ public class SupersededLoadTest {
                 return List.copyOf(failures);
             }
         }
-    }
-
-    /** 会话的动作是异步的，断言前先等它落地 */
-    private static boolean waitUntil(BooleanSupplier condition) {
-        long deadline = System.currentTimeMillis() + WAIT_MS;
-        while (System.currentTimeMillis() < deadline) {
-            if (condition.getAsBoolean()) return true;
-            try {
-                Thread.sleep(5);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
-        }
-        return condition.getAsBoolean();
     }
 }

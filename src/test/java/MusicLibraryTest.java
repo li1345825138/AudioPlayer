@@ -15,7 +15,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.function.BooleanSupplier;
 
 /**
  * 曲库的测试：songs/ 里有哪些文件，列表就该显示什么；选中一条按播放，请求打开的就该是那一个文件。
@@ -27,9 +26,6 @@ import java.util.function.BooleanSupplier;
  * @date 12/25/2026
  */
 public class MusicLibraryTest {
-
-    /** 等异步动作落地用的上限，只是防挂死 */
-    private static final long WAIT_MS = 3000;
 
     public static void main(String[] args) {
         int exitCode = 0;
@@ -143,7 +139,7 @@ public class MusicLibraryTest {
         // 提示是真的弹出来的模态对话框：等它现身，读完文字立刻关掉
         try (Library library = new Library("notes.txt")) {
             Expect.equal(library.rows(), List.of(), "没有曲目");
-            waitUntil(() -> openDialog() != null);
+            Await.until(() -> openDialog() != null);
             JDialog dialog = openDialog();
             String message = dialog == null ? "" : messageOf(dialog).toLowerCase(Locale.ROOT);
             Expect.isTrue(message.contains("wav") && message.contains("mp3"),
@@ -235,7 +231,7 @@ public class MusicLibraryTest {
         private String request(String button) throws Exception {
             int before = engines.requested.size();
             click(button);
-            return waitUntil(() -> engines.requested.size() > before) ? engines.requested.get(before) : null;
+            return Await.until(() -> engines.requested.size() > before) ? engines.requested.get(before) : null;
         }
 
         private String title() throws Exception {
@@ -265,14 +261,5 @@ public class MusicLibraryTest {
         public void close() {
             PanelProbe.deleteLibraryOfFiles(dir, fileNames.toArray(String[]::new));
         }
-    }
-
-    private static boolean waitUntil(BooleanSupplier condition) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + WAIT_MS;
-        while (System.currentTimeMillis() < deadline) {
-            if (condition.getAsBoolean()) return true;
-            Thread.sleep(5);
-        }
-        return condition.getAsBoolean();
     }
 }
