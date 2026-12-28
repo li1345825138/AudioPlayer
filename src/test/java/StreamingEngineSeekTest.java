@@ -77,8 +77,13 @@ public class StreamingEngineSeekTest {
             line.holdAt(line.getLongFramePosition());
             engine.rewind();
             Expect.equal(engine.progress(), new Progress(0, totalMs), "回零之后在开头");
+            playFor(engine, line, quarter);
+            Expect.equal(engine.progress(), new Progress(250, totalMs), "回零之后再播，从开头走起");
+            byte[] again = line.writtenSinceFlush();
+            Expect.isTrue(again.length > 0 && Arrays.equals(again, Arrays.copyOf(whole, again.length)),
+                    "回零之后写出的，从第 0 帧开始");
             engine.setRepeat(true);
-            playFor(engine, line, source.frameCount() + quarter);
+            playFor(engine, line, source.frameCount());
             Expect.equal(engine.progress(), new Progress(250, totalMs), "Repeat 的第二轮从头算起");
         } finally {
             engine.close();
