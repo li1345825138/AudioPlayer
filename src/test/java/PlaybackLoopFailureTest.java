@@ -1,4 +1,3 @@
-import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.SourceDataLine;
 import java.io.File;
 import java.io.IOException;
@@ -37,9 +36,9 @@ public class PlaybackLoopFailureTest {
     private static final long SEEK_MS = 500;
 
     public static void main(String[] args) throws Exception {
-        File wav = SampleTrack.wav(20_000);
+        EngineRig.Sample wav = EngineRig.Sample.wav(20_000);
         // 都是两秒半左右，比音频线一秒的缓冲长：恰好分三次写完
-        for (File track : List.of(wav, SampleTrack.mp3(100))) {
+        for (EngineRig.Sample track : List.of(wav, EngineRig.Sample.mp3(100))) {
             deviceStopsTakingData(track, false);
             deviceStopsTakingData(track, true);
             deviceNeverTakesData(track);
@@ -65,7 +64,7 @@ public class PlaybackLoopFailureTest {
         }
         writerOutstaysPause(wav);
         writerOutstaysSeek(wav);
-        emptyTrackOnRepeat(SampleTrack.wav(0));
+        emptyTrackOnRepeat(EngineRig.Sample.wav(0));
 
         sessionReportsDeviceLost(wav, false);
         sessionReportsDeviceLost(wav, true);
@@ -77,24 +76,24 @@ public class PlaybackLoopFailureTest {
     // ================= 没有人打断：恰好上报一次失败 =================
 
     /** 播到一半，音频线不再收数据，write 返回而不写 */
-    private static void deviceStopsTakingData(File track, boolean repeat) throws Exception {
-        Expect.section("音频线拒收数据 " + format(track) + (repeat ? "，开着 Repeat" : ""));
+    private static void deviceStopsTakingData(EngineRig.Sample track, boolean repeat) throws Exception {
+        Expect.section("音频线拒收数据 " + track.name() + (repeat ? "，开着 Repeat" : ""));
         Scene scene = new Scene(track);
         try (scene) {
             scene.engine.setRepeat(repeat);
             scene.playUntilBlockedAt(scene.source.frameCount() / 2);
-            int readsBefore = scene.source.reads.get();
+            int readsBefore = scene.reads();
             scene.line.refuse();
             scene.line.release();       // 已经收下的照常放完，尾音不该挡着上报
             scene.expectBroken();
-            Expect.equal(scene.source.reads.get() - readsBefore, 0, "写不进去之后不再读帧源");
+            Expect.equal(scene.reads() - readsBefore, 0, "写不进去之后不再读帧源");
         }
         scene.expectOnlyFailure(DEVICE_LOST);
     }
 
     /** 第一次写就写不进去 */
-    private static void deviceNeverTakesData(File track) throws Exception {
-        Expect.section("音频线一开始就拒收 " + format(track));
+    private static void deviceNeverTakesData(EngineRig.Sample track) throws Exception {
+        Expect.section("音频线一开始就拒收 " + track.name());
         Scene scene = new Scene(track);
         try (scene) {
             scene.line.refuse();
@@ -104,13 +103,13 @@ public class PlaybackLoopFailureTest {
         scene.expectOnlyFailure(DEVICE_LOST);
     }
 
-    private static void writeThrows(File track) throws Exception {
-        Expect.section("写入抛异常 " + format(track));
+    private static void writeThrows(EngineRig.Sample track) throws Exception {
+        Expect.section("写入抛异常 " + track.name());
         IllegalStateException broken = new IllegalStateException("设备没了");
         Scene scene = new Scene(track);
         try (scene) {
             scene.playUntilBlockedAt(0);
-            scene.insteadOfNextWrite(() -> {
+            scene.hooked.insteadOfNextWrite(() -> {
                 throw broken;
             });
             scene.line.release();
@@ -120,12 +119,12 @@ public class PlaybackLoopFailureTest {
     }
 
     /** 内容都写完了，等尾音时音频线坏了 */
-    private static void drainThrows(File track) throws Exception {
-        Expect.section("排空尾音抛异常 " + format(track));
+    private static void drainThrows(EngineRig.Sample track) throws Exception {
+        Expect.section("排空尾音抛异常 " + track.name());
         IllegalStateException broken = new IllegalStateException("设备没了");
         Scene scene = new Scene(track);
         try (scene) {
-            scene.insteadOfDrain = () -> {
+            scene.hooked.insteadOfDrain = () -> {
                 throw broken;
             };
             scene.play();
@@ -135,11 +134,11 @@ public class PlaybackLoopFailureTest {
     }
 
     /** 第一块照常读出，读第二块时抛 */
-    private static void sourceThrows(File track, Throwable broken) throws Exception {
-        Expect.section("帧源抛 " + broken.getClass().getSimpleName() + " " + format(track));
+    private static void sourceThrows(EngineRig.Sample track, Throwable broken) throws Exception {
+        Expect.section("帧源抛 " + broken.getClass().getSimpleName() + " " + track.name());
         Scene scene = new Scene(track);
         try (scene) {
-            scene.source.failAtRead(2, broken);
+            scene.failReadsFrom(2, broken);
             scene.play();
             scene.expectBroken();
         }
@@ -148,8 +147,8 @@ public class PlaybackLoopFailureTest {
 
     // ================= 设备失效而 write 一直阻塞：不误报，叫得出来 =================
 
-    private static void deviceBlocks(File track, boolean repeat) throws Exception {
-        Expect.section("写入一直阻塞 " + format(track) + (repeat ? "，开着 Repeat" : ""));
+    private static void deviceBlocks(EngineRig.Sample track, boolean repeat) throws Exception {
+        Expect.section("写入一直阻塞 " + track.name() + (repeat ? "，开着 Repeat" : ""));
         Scene scene = new Scene(track);
         try (scene) {
             scene.engine.setRepeat(repeat);
@@ -203,18 +202,18 @@ public class PlaybackLoopFailureTest {
      * 写入刚带着结果回来，播放循环还没来得及处理，用户的操作抢先了一步。
      * 这时分不清是不是停线造成的，按打断算：不上报，手上那一块留着，再出声时补上。
      */
-    private static void operationMeetsFailure(File track, Operation operation, String what, IntSupplier outcome) throws Exception {
-        Expect.section(operation + "恰好与" + what + " 撞在一起 " + format(track));
+    private static void operationMeetsFailure(EngineRig.Sample track, Operation operation, String what, IntSupplier outcome) throws Exception {
+        Expect.section(operation + "恰好与" + what + " 撞在一起 " + track.name());
         Scene scene = new Scene(track);
         try (scene) {
             scene.playUntilBlockedAt(0);
-            scene.insteadOfNextWrite(() -> {
+            scene.hooked.insteadOfNextWrite(() -> {
                 // 引擎先记下"要停"再停线，所以看到停线时，它一定已经被要求停下
-                scene.awaitStop();
+                scene.hooked.awaitStop();
                 return outcome.getAsInt();
             });
             scene.line.release();
-            scene.awaitHookedWrite();
+            scene.hooked.awaitHookedWrite();
             operation.on(scene.engine);
             if (operation == Operation.关闭) {
                 scene.expectNoEvents("不上报任何事件");
@@ -224,19 +223,17 @@ public class PlaybackLoopFailureTest {
                 scene.expectNoEvents("不上报任何事件");
                 scene.play();
             }
-            scene.expectPlaysOutFrom(track, operation == Operation.跳转 ? scene.source.frameForMs(SEEK_MS) : 0);
+            scene.expectPlaysOutFrom(operation == Operation.跳转 ? scene.source.frameForMs(SEEK_MS) : 0);
         }
     }
 
     /** 上一条的另一半：暂停抢先了，但设备真的坏了，继续时还是写不进去 */
-    private static void failureOutlastsPause(File track) throws Exception {
-        Expect.section("暂停抢在失效之前，继续时仍写不进去 " + format(track));
+    private static void failureOutlastsPause(EngineRig.Sample track) throws Exception {
+        Expect.section("暂停抢在失效之前，继续时仍写不进去 " + track.name());
         RecordedEvents beforePause = new RecordedEvents();
         Scene scene = new Scene(track);
         try (scene) {
-            scene.line.holdAt(0);
-            scene.engine.play(beforePause);
-            Expect.isTrue(scene.line.awaitBlocked(), "音频线写满，引擎停下来等");
+            Expect.isTrue(scene.playsTo(0, beforePause), "音频线写满，引擎停下来等");
             scene.engine.pause();
             scene.line.refuse();
             scene.play();
@@ -250,16 +247,16 @@ public class PlaybackLoopFailureTest {
      * 停线叫不醒 write，暂停等满上限先走了，用户又按了继续，write 这才被打断着回来。
      * 引擎此时已经不是"被要求停下"的状态，但这次写入确实是被打断的。
      */
-    private static void writerOutstaysPause(File track) throws Exception {
-        Expect.section("暂停等不及播放线程退出 " + format(track));
+    private static void writerOutstaysPause(EngineRig.Sample track) throws Exception {
+        Expect.section("暂停等不及播放线程退出 " + track.name());
         writerOutstays(track, 0, scene -> {
             scene.engine.pause();
             scene.play();
         });
     }
 
-    private static void writerOutstaysSeek(File track) throws Exception {
-        Expect.section("跳转等不及播放线程退出 " + format(track));
+    private static void writerOutstaysSeek(EngineRig.Sample track) throws Exception {
+        Expect.section("跳转等不及播放线程退出 " + track.name());
         writerOutstays(track, SEEK_MS, scene -> scene.engine.seek(SEEK_MS));
     }
 
@@ -267,29 +264,29 @@ public class PlaybackLoopFailureTest {
         void on(Scene scene) throws Exception;
     }
 
-    private static void writerOutstays(File track, long fromMs, Commands commands) throws Exception {
+    private static void writerOutstays(EngineRig.Sample track, long fromMs, Commands commands) throws Exception {
         Scene scene = new Scene(track);
         try (scene) {
             scene.playUntilBlockedAt(0);
             Semaphore given = new Semaphore(0);
-            scene.insteadOfNextWrite(() -> {
+            scene.hooked.insteadOfNextWrite(() -> {
                 given.acquireUninterruptibly();
                 return 0;
             });
             scene.line.release();
-            scene.awaitHookedWrite();
+            scene.hooked.awaitHookedWrite();
             commands.on(scene);
             given.release();
-            scene.expectPlaysOutFrom(track, scene.source.frameForMs(fromMs));
+            scene.expectPlaysOutFrom(scene.source.frameForMs(fromMs));
         }
     }
 
     // ================= 不该变的 =================
 
     /** 每次暂停都落在写到一半的时候 */
-    private static void pausesLoseNothing(File track, FakeLine.Unspecified unspecified) throws Exception {
-        Expect.section("反复暂停继续 " + format(track) + " " + unspecified);
-        Scene scene = new Scene(track, new FakeLine(unspecified));
+    private static void pausesLoseNothing(EngineRig.Sample track, FakeLine.Unspecified unspecified) throws Exception {
+        Expect.section("反复暂停继续 " + track.name() + " " + unspecified);
+        Scene scene = new Scene(track, unspecified);
         try (scene) {
             long frames = scene.source.frameCount();
             for (int i = 0; i < 10; i++) {
@@ -299,13 +296,12 @@ public class PlaybackLoopFailureTest {
             scene.expectNoEvents("暂停不上报任何事件");
             scene.line.release();
             scene.play();
-            scene.expectPlaysOutFrom(track, 0);
+            scene.expectPlaysOutFrom(0);
         }
     }
 
-    private static void repeatsWholeRounds(File track) throws Exception {
-        Expect.section("Repeat 三遍后取消 " + format(track));
-        byte[] once = SampleTrack.pcm(track);
+    private static void repeatsWholeRounds(EngineRig.Sample track) throws Exception {
+        Expect.section("Repeat 三遍后取消 " + track.name());
         Scene scene = new Scene(track);
         try (scene) {
             scene.engine.setRepeat(true);
@@ -314,11 +310,11 @@ public class PlaybackLoopFailureTest {
             scene.line.release();
             Expect.isTrue(scene.events.awaitNext(), "本轮播完上报事件");
         }
-        Expect.isTrue(Arrays.equals(scene.line.written(), Bytes.concat(once, once, once)), "写出的恰好是三遍");
+        Expect.isTrue(Arrays.equals(scene.line.written(), track.rounds(3)), "写出的恰好是三遍");
         scene.expectOnlyFinished();
     }
 
-    private static void emptyTrackOnRepeat(File track) throws Exception {
+    private static void emptyTrackOnRepeat(EngineRig.Sample track) throws Exception {
         Expect.section("零长度曲目开着 Repeat");
         Scene scene = new Scene(track);
         try (scene) {
@@ -327,13 +323,13 @@ public class PlaybackLoopFailureTest {
             Expect.isTrue(scene.events.awaitNext(), "上报事件");
             Expect.isTrue(scene.engine.isUsable(), "引擎仍然可用");
         }
-        Expect.equal(scene.source.reads.get(), 1, "只读一次帧源，不空转");
+        Expect.equal(scene.reads(), 1, "只读一次帧源，不空转");
         scene.expectOnlyFinished();
     }
 
     // ================= 接上真实的播放会话 =================
 
-    private static void sessionReportsDeviceLost(File track, boolean repeat) throws Exception {
+    private static void sessionReportsDeviceLost(EngineRig.Sample track, boolean repeat) throws Exception {
         Expect.section("播放会话：设备失效" + (repeat ? "，开着 Repeat" : ""));
         sessionFails(track, repeat, DEVICE_LOST, scene -> {
             scene.line.refuse();
@@ -341,24 +337,24 @@ public class PlaybackLoopFailureTest {
         });
     }
 
-    private static void sessionReportsUnexpected(File track) throws Exception {
+    private static void sessionReportsUnexpected(EngineRig.Sample track) throws Exception {
         Expect.section("播放会话：没料到的异常");
         sessionFails(track, false, "The player ran into an unexpected error", scene -> {
-            scene.insteadOfNextWrite(() -> {
+            scene.hooked.insteadOfNextWrite(() -> {
                 throw new IllegalStateException("设备没了");
             });
             scene.line.release();
         });
     }
 
-    private static void sessionFails(File track, boolean repeat, String reason, Consumer<Scene> breakIt)
+    private static void sessionFails(EngineRig.Sample track, boolean repeat, String reason, Consumer<Scene> breakIt)
             throws Exception {
         SessionRig rig = new SessionRig(track);
         Scene broken = rig.playUntilBlocked();
         rig.session.setRepeat(repeat);
         breakIt.accept(broken);
 
-        List<String> seen = rig.awaitNotice("失败 " + track.getPath() + " " + reason);
+        List<String> seen = rig.awaitNotice("失败 " + track.file().getPath() + " " + reason);
         if (rig.failures.get() == 0) {      // 上面已经记了一次失败，往下只会空等
             rig.close();
             return;
@@ -376,21 +372,21 @@ public class PlaybackLoopFailureTest {
         Expect.equal(rig.failures.get(), 1, "只提示一次");
     }
 
-    private static void sessionSurvivesBlockedDevice(File track) throws Exception {
+    private static void sessionSurvivesBlockedDevice(EngineRig.Sample track) throws Exception {
         Expect.section("播放会话：写入一直阻塞");
         SessionRig rig = new SessionRig(track);
         Scene scene = rig.playUntilBlocked();
-        Thread writer = scene.writer;
+        Thread player = scene.player;
         rig.session.pause();
         rig.awaitNotice("Paused");
-        Expect.isTrue(writer.join(Duration.ofSeconds(FakeLine.WAIT_SECONDS)), "暂停之后播放线程退出");
+        Expect.isTrue(player.join(Duration.ofSeconds(FakeLine.WAIT_SECONDS)), "暂停之后播放线程退出");
         Expect.equal(rig.session.state(), PlaybackState.Paused, "停在暂停");
 
         Expect.isTrue(rig.playUntilBlocked() == scene, "继续时还是同一条引擎");
-        writer = scene.writer;
+        player = scene.player;
         rig.session.stop();
         rig.awaitNotice("Stopped");
-        Expect.isTrue(writer.join(Duration.ofSeconds(FakeLine.WAIT_SECONDS)), "停止之后播放线程退出");
+        Expect.isTrue(player.join(Duration.ofSeconds(FakeLine.WAIT_SECONDS)), "停止之后播放线程退出");
         Expect.equal(rig.session.state(), PlaybackState.Stopped, "回到停止");
         rig.close();
         Expect.equal(rig.failures.get(), 0, "没有提示");
@@ -399,7 +395,7 @@ public class PlaybackLoopFailureTest {
     /** 真实的播放会话接真实的引擎，每次装载的音频线都卡在第 0 帧 */
     private static final class SessionRig implements PlaybackSession.Observer {
 
-        private final File track;
+        private final EngineRig.Sample track;
 
         private final BlockingQueue<Scene> loaded = new LinkedBlockingQueue<>();
 
@@ -411,14 +407,14 @@ public class PlaybackLoopFailureTest {
 
         private Scene current;
 
-        SessionRig(File track) {
+        SessionRig(EngineRig.Sample track) {
             this.track = track;
             this.session = new PlaybackSession(this::load, this);
         }
 
         private AudioEngine load(String trackPath) throws IOException {
             try {
-                Scene scene = new Scene(new File(trackPath));
+                Scene scene = new Scene(EngineRig.Sample.of(new File(trackPath)));
                 scene.line.holdAt(0);
                 loaded.add(scene);
                 return scene.engine;
@@ -432,7 +428,7 @@ public class PlaybackLoopFailureTest {
         /** 按下播放，等引擎卡住。返回正在用的那一条 */
         Scene playUntilBlocked() throws Exception {
             boolean resume = session.state() == PlaybackState.Paused;
-            session.play(track.getPath());
+            session.play(track.file().getPath());
             if (!resume) current = loaded.poll(FakeLine.WAIT_SECONDS, TimeUnit.SECONDS);
             Expect.isTrue(current.line.awaitBlocked(), "音频线写满，引擎停下来等");
             return current;
@@ -453,7 +449,7 @@ public class PlaybackLoopFailureTest {
         /** 放掉手上那一条，等它的播放线程退出，之后不会再有新的通知 */
         void close() throws Exception {
             session.forget();
-            Expect.isTrue(current.writer.join(Duration.ofSeconds(FakeLine.WAIT_SECONDS)), "关闭之后播放线程退出");
+            Expect.isTrue(current.player.join(Duration.ofSeconds(FakeLine.WAIT_SECONDS)), "关闭之后播放线程退出");
         }
 
         @Override
@@ -476,97 +472,26 @@ public class PlaybackLoopFailureTest {
 
     // ================= 小工具 =================
 
-    private static String format(File track) {
-        return track.getName().endsWith(".wav") ? "WAV" : "MP3";
-    }
+    /** 一套 {@link EngineRig}，引擎与替身音频线之间多垫了一层 {@link HookedLine} */
+    private static final class Scene extends EngineRig {
 
-    /** 一条真实的引擎，连同它的帧源、替身音频线与上报的事件 */
-    private static final class Scene implements AutoCloseable {
+        final HookedLine hooked;
 
-        final FakeLine line;
-
-        final ProbedSource source;
-
-        final RecordedEvents events = new RecordedEvents();
-
-        final StreamingEngine engine;
-
-        /** 最近一次写线的线程，也就是播放线程 */
-        volatile Thread writer;
-
-        volatile Runnable insteadOfDrain;
-
-        private final AtomicReference<IntSupplier> insteadOfWrite = new AtomicReference<>();
-
-        private final Semaphore hookedWrites = new Semaphore(0);
-
-        private final Semaphore stops = new Semaphore(0);
-
-        Scene(File track) throws Exception {
-            this(track, new FakeLine());
+        Scene(EngineRig.Sample track) throws Exception {
+            this(track, FakeLine.Unspecified.JDK);
         }
 
-        Scene(File track, FakeLine line) throws Exception {
-            this.line = line;
-            this.source = new ProbedSource(FrameSource.open(track));
-            SourceDataLine hooked = (SourceDataLine) Proxy.newProxyInstance(getClass().getClassLoader(),
-                    new Class<?>[]{SourceDataLine.class}, this::onLine);
-            this.engine = StreamingEngine.openOn(source, hooked);
-        }
-
-        /** 引擎对音频线的每次调用都先经过这里，替身本身办不到的时机在这里制造 */
-        private Object onLine(Object proxy, Method method, Object[] args) throws Throwable {
-            switch (method.getName()) {
-                case "write" -> {
-                    writer = Thread.currentThread();
-                    IntSupplier instead = insteadOfWrite.getAndSet(null);
-                    if (instead != null) {
-                        hookedWrites.release();
-                        return instead.getAsInt();
-                    }
-                }
-                case "drain" -> {
-                    if (insteadOfDrain != null) insteadOfDrain.run();
-                }
-                case "stop" -> stops.release();
-                default -> { }
-            }
-            try {
-                return method.invoke(line, args);
-            } catch (InvocationTargetException e) {
-                throw e.getCause();
-            }
-        }
-
-        /** 下一次 write 不碰替身，改为执行这一段，只管一次。阻塞中的那一次不算 */
-        void insteadOfNextWrite(IntSupplier action) {
-            insteadOfWrite.set(action);
-        }
-
-        /** 等到 {@link #insteadOfNextWrite} 的那一次 write 开始 */
-        void awaitHookedWrite() throws InterruptedException {
-            Expect.isTrue(hookedWrites.tryAcquire(FakeLine.WAIT_SECONDS, TimeUnit.SECONDS), "写到了安排好的那一次");
-        }
-
-        /** 等到引擎停线。每次停线只能被等到一次 */
-        void awaitStop() {
-            try {
-                if (!stops.tryAcquire(FakeLine.WAIT_SECONDS, TimeUnit.SECONDS)) throw new IllegalStateException("没有等到停线");
-            } catch (InterruptedException e) {
-                throw new IllegalStateException(e);
-            }
+        Scene(EngineRig.Sample track, FakeLine.Unspecified unspecified) throws Exception {
+            HookedLine hooked = new HookedLine(new FakeLine(unspecified));
+            super(track, hooked.line, hooked.seenByEngine());
+            this.hooked = hooked;
         }
 
         void playUntilBlockedAt(long frame) throws Exception {
-            line.holdAt(frame);
-            playUntilBlocked();
+            Expect.isTrue(playsTo(frame), "音频线写满，引擎停下来等");
         }
 
-        /** 出声，事件记在 {@link #events} 里 */
-        void play() throws IOException {
-            engine.play(events);
-        }
-
+        /** 音频线早已定住，再出声 */
         void playUntilBlocked() throws Exception {
             play();
             Expect.isTrue(line.awaitBlocked(), "音频线写满，引擎停下来等");
@@ -574,7 +499,7 @@ public class PlaybackLoopFailureTest {
 
         /** 播放线程正卡在 write 里，这个操作要能把它叫出来 */
         void expectWriterLeaves(String what, Runnable operation) {
-            Thread blocked = writer;
+            Thread blocked = player;
             operation.run();
             Expect.isFalse(blocked.isAlive(), what + "之后播放线程已经退出");
         }
@@ -614,77 +539,78 @@ public class PlaybackLoopFailureTest {
         }
 
         /** 接着播到末尾，报一次自己播完；最近一次冲刷之后写出的（没有冲刷过就是全部）恰好是从这一帧到末尾。会关闭引擎 */
-        void expectPlaysOutFrom(File track, long frame) throws Exception {
+        void expectPlaysOutFrom(long frame) throws Exception {
             Expect.isTrue(events.awaitNext(), "接着播到末尾");
             byte[] actual = line.writtenSinceFlush();       // 关闭也会冲刷，要在那之前取
             engine.close();
-            byte[] all = SampleTrack.pcm(track);
-            byte[] expected = Arrays.copyOfRange(all, (int) frame * source.format().getFrameSize(), all.length);
+            byte[] expected = sample.from(frame);
             Expect.isTrue(Arrays.equals(actual, expected), "从第 " + frame + " 帧起写出的内容与帧源逐字节一致，应有 "
                     + expected.length + " 字节，实际 " + actual.length + " 字节");
             expectOnlyFinished();
         }
-
-        @Override
-        public void close() {
-            engine.close();
-        }
     }
 
-    /** 真实的帧源外面包一层：数它被读了几次，并让其中一次失败 */
-    private static final class ProbedSource implements FrameSource {
+    /** 替身音频线外面包的一层。引擎对音频线的每次调用都先经过这里，替身本身办不到的时机在这里制造 */
+    private static final class HookedLine {
 
-        private final FrameSource real;
+        final FakeLine line;
 
-        final AtomicInteger reads = new AtomicInteger();
+        volatile Runnable insteadOfDrain;
 
-        private int failingRead;
+        private final AtomicReference<IntSupplier> insteadOfWrite = new AtomicReference<>();
 
-        private Throwable failure;
+        private final Semaphore hookedWrites = new Semaphore(0);
 
-        ProbedSource(FrameSource real) {
-            this.real = real;
+        private final Semaphore stops = new Semaphore(0);
+
+        HookedLine(FakeLine line) {
+            this.line = line;
         }
 
-        /** 第几次读取（从 1 数起）抛出 failure。要在出声之前调用 */
-        void failAtRead(int read, Throwable failure) {
-            this.failingRead = read;
-            this.failure = failure;
+        SourceDataLine seenByEngine() {
+            return (SourceDataLine) Proxy.newProxyInstance(getClass().getClassLoader(),
+                    new Class<?>[]{SourceDataLine.class}, this::onLine);
         }
 
-        @Override
-        public int read(byte[] buffer, int offset, int length) throws IOException {
-            if (reads.incrementAndGet() == failingRead) {
-                if (failure instanceof IOException e) throw e;
-                if (failure instanceof Error e) throw e;
-                throw (RuntimeException) failure;
+        private Object onLine(Object proxy, Method method, Object[] args) throws Throwable {
+            switch (method.getName()) {
+                case "write" -> {
+                    IntSupplier instead = insteadOfWrite.getAndSet(null);
+                    if (instead != null) {
+                        hookedWrites.release();
+                        return instead.getAsInt();
+                    }
+                }
+                case "drain" -> {
+                    if (insteadOfDrain != null) insteadOfDrain.run();
+                }
+                case "stop" -> stops.release();
+                default -> { }
             }
-            return real.read(buffer, offset, length);
+            try {
+                return method.invoke(line, args);
+            } catch (InvocationTargetException e) {
+                throw e.getCause();
+            }
         }
 
-        @Override
-        public AudioFormat format() {
-            return real.format();
+        /** 下一次 write 不碰替身，改为执行这一段，只管一次。阻塞中的那一次不算 */
+        void insteadOfNextWrite(IntSupplier action) {
+            insteadOfWrite.set(action);
         }
 
-        @Override
-        public long frameCount() {
-            return real.frameCount();
+        /** 等到 {@link #insteadOfNextWrite} 的那一次 write 开始 */
+        void awaitHookedWrite() throws InterruptedException {
+            Expect.isTrue(hookedWrites.tryAcquire(FakeLine.WAIT_SECONDS, TimeUnit.SECONDS), "写到了安排好的那一次");
         }
 
-        @Override
-        public long positionFrame() {
-            return real.positionFrame();
-        }
-
-        @Override
-        public void seekFrame(long frame) {
-            real.seekFrame(frame);
-        }
-
-        @Override
-        public void close() throws IOException {
-            real.close();
+        /** 等到引擎停线。每次停线只能被等到一次 */
+        void awaitStop() {
+            try {
+                if (!stops.tryAcquire(FakeLine.WAIT_SECONDS, TimeUnit.SECONDS)) throw new IllegalStateException("没有等到停线");
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
         }
     }
 }
