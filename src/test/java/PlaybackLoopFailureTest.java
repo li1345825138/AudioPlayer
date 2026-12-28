@@ -202,7 +202,8 @@ public class PlaybackLoopFailureTest {
      * 写入刚带着结果回来，播放循环还没来得及处理，用户的操作抢先了一步。
      * 这时分不清是不是停线造成的，按打断算：不上报，手上那一块留着，再出声时补上。
      */
-    private static void operationMeetsFailure(EngineRig.Sample track, Operation operation, String what, IntSupplier outcome) throws Exception {
+    private static void operationMeetsFailure(EngineRig.Sample track, Operation operation, String what, IntSupplier outcome)
+            throws Exception {
         Expect.section(operation + "恰好与" + what + " 撞在一起 " + track.name());
         Scene scene = new Scene(track);
         try (scene) {
