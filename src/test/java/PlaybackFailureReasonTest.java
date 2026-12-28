@@ -97,7 +97,7 @@ public class PlaybackFailureReasonTest {
         }
     }
 
-    /** 提示里只剩固定的句子，出了什么错要能从日志里查 */
+    /** 提示里只剩固定的句子，到底为什么失败要能从日志里查 */
     private static void originalsAreLogged() throws Exception {
         Expect.section("诊断日志");
         String log = DiagnosticJvm.run(PlaybackFailureReasonTest.class, FAIL_FOR_LOG);

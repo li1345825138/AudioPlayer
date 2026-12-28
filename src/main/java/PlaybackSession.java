@@ -79,9 +79,10 @@ public final class PlaybackSession {
     private long knownDurationMs;
 
     /**
-     * 当前这一代。每次动作换一个新对象——判活用对象同一性，
+     * 当前这一代。换代就是换上一个新对象，判活用对象同一性，
      * 不让一个裸 long 在方法之间流传（见规格的 Implementation Decisions）。
-     * 按下播放（包括暂停后继续）、停止、放掉这一首、播完与失败都换代；暂停不换。
+     * 换代的有：按下播放（包括暂停后继续与切歌）、停止、放掉这一首、自己播完、播放失败。
+     * 暂停、跳转与开关 Repeat 不换代，仍算同一次播放。
      */
     private Object generation = new Object();
 
