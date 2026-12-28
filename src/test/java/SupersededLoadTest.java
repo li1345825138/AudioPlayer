@@ -73,9 +73,9 @@ public class SupersededLoadTest {
         FakeEngine.Factory engines = new FakeEngine.Factory();
         Recorder recorder = new Recorder();
         // 替身工厂的装载失败只能按先后编排，这里要的是"凡是装载这个文件就失败"
-        AudioEngineFactory brokenFile = (trackPath, listener) -> {
+        AudioEngineFactory brokenFile = trackPath -> {
             if (trackPath.equals("broken.mp3")) engines.loadFailureNext = "Unsupported format";
-            return engines.create(trackPath, listener);
+            return engines.create(trackPath);
         };
         PlaybackSession session = new PlaybackSession(brokenFile, recorder);
 

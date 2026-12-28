@@ -22,7 +22,8 @@ final class FakeEngine implements AudioEngine {
 
     private final String trackPath;
 
-    private final AudioEngine.Listener listener;
+    /** 每次出声传入的监听者，按先后顺序 */
+    private final List<AudioEngine.Listener> listeners = Collections.synchronizedList(new ArrayList<>());
 
     private volatile Progress progress = new Progress(0, 0);
 
@@ -31,13 +32,14 @@ final class FakeEngine implements AudioEngine {
     /** 不为 null 时一出声就抛出它，用来伪造"引擎坏了" */
     private volatile Throwable playFailure;
 
-    FakeEngine(String trackPath, AudioEngine.Listener listener) {
+    FakeEngine(String trackPath) {
         this.trackPath = trackPath;
-        this.listener = listener;
     }
 
     @Override
-    public void play() {
+    public void play(AudioEngine.Listener listener) {
+        // 先记监听者再记调用：测试看到"出声了"就可能立刻让它报事
+        listeners.add(listener);
         calls.add("play");
         Throwable failure = playFailure;
         if (failure != null) {
@@ -87,12 +89,12 @@ final class FakeEngine implements AudioEngine {
 
     // ================= 给测试用的旋钮 =================
 
-    /** 伪造一次"曲目播完了" */
+    /** 伪造一次"曲目播完了"，说的是最近一次出声 */
     void finish() {
-        listener.finished();
+        latestListener().finished();
     }
 
-    /** 伪造一次"播到中途失败"，这句话就是程序写给用户看的原因 */
+    /** 伪造一次"播到中途失败"，说的是最近一次出声，这句话就是程序写给用户看的原因 */
     void breakDown(String reason) {
         breakDown(new UserFacingException(reason));
     }
@@ -101,7 +103,18 @@ final class FakeEngine implements AudioEngine {
     void breakDown(Throwable cause) {
         // 与生产适配器同一条契约：报出来的时候，这条引擎已经不可用
         usable = false;
-        listener.failed(cause);
+        latestListener().failed(cause);
+    }
+
+    private AudioEngine.Listener latestListener() {
+        synchronized (listeners) {
+            return listeners.get(listeners.size() - 1);
+        }
+    }
+
+    /** 第 nth 次出声时传入的监听者，从 0 数。后面又出过声的话，拿它报事就是一次迟到的事件 */
+    AudioEngine.Listener listenerOf(int nth) {
+        return listeners.get(nth);
     }
 
     void setUsable(boolean usable) {
@@ -134,6 +147,13 @@ final class FakeEngine implements AudioEngine {
         }
     }
 
+    /** 最近一次调用，"引擎此刻还在不在出声"看它是不是 play */
+    String lastCall() {
+        synchronized (calls) {
+            return calls.isEmpty() ? null : calls.get(calls.size() - 1);
+        }
+    }
+
     @Override
     public String toString() {
         return "FakeEngine[" + trackPath + " " + calls + "]";
@@ -163,7 +183,7 @@ final class FakeEngine implements AudioEngine {
         volatile long durationNext;
 
         @Override
-        public AudioEngine create(String trackPath, AudioEngine.Listener listener) throws IOException {
+        public AudioEngine create(String trackPath) throws IOException {
             // 先把编排读走再登记请求：测试看到请求之后就可能去改闸门，不能影响这一次
             String loadFailure = loadFailureNext;
             loadFailureNext = null;
@@ -173,7 +193,7 @@ final class FakeEngine implements AudioEngine {
                 await(waiting);
                 throw new UserFacingException(loadFailure);
             }
-            FakeEngine engine = new FakeEngine(trackPath, listener);
+            FakeEngine engine = new FakeEngine(trackPath);
             if (unusableNext) {
                 unusableNext = false;
                 engine.setUsable(false);

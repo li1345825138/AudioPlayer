@@ -14,7 +14,7 @@ import java.nio.ByteBuffer;
  * （本机那首 32 分钟的 wav 就是 320MB，装载要数秒）。
  *
  * 线程模型：引擎命令由播放会话的单线程按序调用，而读帧写线要一直跑，所以
- * {@link #play()} 只负责起一根播放线程并立刻返回；{@link #pause()} / {@link #close()} /
+ * {@link #play} 只负责起一根播放线程并立刻返回；{@link #pause()} / {@link #close()} /
  * {@link #seek(long)} / {@link #rewind()} 会先让那根线程退出再动音频线，
  * 出声期间不会有第二个写者。
  *
@@ -31,11 +31,11 @@ public final class StreamingEngine implements AudioEngine {
     /** 等播放线程退出的上限。写缓冲一秒以内，超过这个数说明线已经不听使唤了 */
     private static final long PLAYER_JOIN_MS = 2000;
 
-    /** 引擎侧事件的去处。由播放会话提供 */
-    private final AudioEngine.Listener listener;
-
     /** 播放线程与音频线的守护：读帧、seek、关流都在它后面 */
     private final Object lock = new Object();
+
+    // 这一次出声的事件交给谁，每次 play 换一个。只在 lock 之后动：上报前要在判定停下的同一次加锁里取出来
+    private AudioEngine.Listener listener;
 
     // 是否算在播。暂停与停止在引擎里没有区别，三态的播放状态归播放会话
     private boolean playing;
@@ -82,10 +82,9 @@ public final class StreamingEngine implements AudioEngine {
      */
     private volatile long lineFrameOffset;
 
-    private StreamingEngine(FrameSource source, SourceDataLine line, AudioEngine.Listener listener) {
+    private StreamingEngine(FrameSource source, SourceDataLine line) {
         this.source = source;
         this.line = line;
-        this.listener = listener;
         this.unwritten = ByteBuffer.allocate(bufferBytes(source.format())).limit(0);
     }
 
@@ -93,26 +92,25 @@ public final class StreamingEngine implements AudioEngine {
      * 打开曲目并准备好音频线。只解析头部、不解码：WAV 只读几十字节；MP3 要把整个文件的 MP3 帧头扫一遍，
      * 耗时与文件大小成正比，几 MB 的文件仍以毫秒计。
      * @param trackPath 曲目文件路径
-     * @param listener 引擎侧事件（自己播完 / 播到中途失败）的去处
      * @return 已经装载好的引擎
      * @throws IOException 装载失败，约定同 {@link AudioEngineFactory#create}
      */
-    public static StreamingEngine open(String trackPath, AudioEngine.Listener listener) throws IOException {
+    public static StreamingEngine open(String trackPath) throws IOException {
         long start = System.currentTimeMillis();
         // 系统给的"找不到文件"随系统语言变，这一种最常见（曲目被删了还没刷新曲库），自己说清楚
         if (!new File(trackPath).isFile()) throw new UserFacingException("The file is missing: " + trackPath);
-        StreamingEngine engine = openLine(trackPath, listener);
+        StreamingEngine engine = openLine(trackPath);
         Diag.log("加载完成 " + trackPath + "，耗时 " + (System.currentTimeMillis() - start) + "ms"
                 + "，读缓冲 " + bufferBytes(engine.source.format()) / 1024 + "KB");
         return engine;
     }
 
     /** 开帧源与音频线。帧源拿到而线拿不到时把帧源一起收掉，别留半个打开的文件 */
-    private static StreamingEngine openLine(String trackPath, AudioEngine.Listener listener) throws IOException {
+    private static StreamingEngine openLine(String trackPath) throws IOException {
         FrameSource opened = FrameSource.open(new File(trackPath));
         AudioFormat format = opened.format();
         try {
-            return openOn(opened, AudioSystem.getSourceDataLine(format), listener);
+            return openOn(opened, AudioSystem.getSourceDataLine(format));
         } catch (LineUnavailableException | RuntimeException e) {
             closeQuietly(opened);
             Diag.log("打开音频线失败 " + trackPath, e);
@@ -126,14 +124,13 @@ public final class StreamingEngine implements AudioEngine {
      * @param source 已经打开的帧源，成功之后归引擎关闭
      * @param line 还没有打开的输出音频线
      */
-    static StreamingEngine openOn(FrameSource source, SourceDataLine line, AudioEngine.Listener listener)
-            throws LineUnavailableException {
+    static StreamingEngine openOn(FrameSource source, SourceDataLine line) throws LineUnavailableException {
         line.open(source.format(), bufferBytes(source.format()));
-        return new StreamingEngine(source, line, listener);
+        return new StreamingEngine(source, line);
     }
 
     @Override
-    public void play() throws IOException {
+    public void play(AudioEngine.Listener listener) throws IOException {
         synchronized (lock) {
             // 不能悄悄返回：调用方会以为已经在播，界面停在"播放中"却没有声音
             if (closed || failed) throw new UserFacingException("The audio output is no longer available");
@@ -146,6 +143,7 @@ public final class StreamingEngine implements AudioEngine {
                 fail(t);
                 throw t;
             }
+            this.listener = listener;
             playing = true;
             ensurePlayer();
         }
@@ -271,6 +269,7 @@ public final class StreamingEngine implements AudioEngine {
         try {
             pump();
         } catch (Throwable t) {
+            AudioEngine.Listener reporting;
             synchronized (lock) {
                 // 有人正要它停下，就不算它自己停的（线被关掉时写线也会抛异常）。
                 // 真坏了的话，下次出声还会再碰到
@@ -279,8 +278,9 @@ public final class StreamingEngine implements AudioEngine {
                     return;
                 }
                 fail(t);
+                reporting = listener;
             }
-            listener.failed(t);
+            reporting.failed(t);
         }
     }
 
@@ -333,13 +333,14 @@ public final class StreamingEngine implements AudioEngine {
     private void finishNaturally() {
         // drain 会等缓冲播完；pause / close 调 stop() 会让它立即返回
         this.line.drain();
-        boolean natural;
+        AudioEngine.Listener reporting;
         synchronized (lock) {
             // 暂停/停止/关流引起的停止不算，别把界面打回停止态
-            natural = canSound();
-            if (natural) playing = false;
+            if (!canSound()) return;
+            playing = false;
+            reporting = listener;
         }
-        if (natural) listener.finished();
+        reporting.finished();
     }
 
     /** 要求播放循环停下。之后还要停线，才能叫醒阻塞中的 write；先后不能反过来，见 {@link #pump}。调用方需持有 lock */

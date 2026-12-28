@@ -98,7 +98,7 @@ public class PlaybackLoopFailureTest {
         Scene scene = new Scene(track);
         try (scene) {
             scene.line.refuse();
-            scene.engine.play();
+            scene.play();
             scene.expectBroken();
         }
         scene.expectOnlyFailure(DEVICE_LOST);
@@ -128,7 +128,7 @@ public class PlaybackLoopFailureTest {
             scene.insteadOfDrain = () -> {
                 throw broken;
             };
-            scene.engine.play();
+            scene.play();
             scene.expectBroken();
         }
         scene.expectOnlyFailure(broken);
@@ -140,7 +140,7 @@ public class PlaybackLoopFailureTest {
         Scene scene = new Scene(track);
         try (scene) {
             scene.source.failAtRead(2, broken);
-            scene.engine.play();
+            scene.play();
             scene.expectBroken();
         }
         scene.expectOnlyFailure(broken);
@@ -222,7 +222,7 @@ public class PlaybackLoopFailureTest {
             }
             if (operation != Operation.跳转) {      // 跳转自己会接着出声
                 scene.expectNoEvents("不上报任何事件");
-                scene.engine.play();
+                scene.play();
             }
             scene.expectPlaysOutFrom(track, operation == Operation.跳转 ? scene.source.frameForMs(SEEK_MS) : 0);
         }
@@ -231,15 +231,18 @@ public class PlaybackLoopFailureTest {
     /** 上一条的另一半：暂停抢先了，但设备真的坏了，继续时还是写不进去 */
     private static void failureOutlastsPause(File track) throws Exception {
         Expect.section("暂停抢在失效之前，继续时仍写不进去 " + format(track));
+        RecordedEvents beforePause = new RecordedEvents();
         Scene scene = new Scene(track);
         try (scene) {
-            scene.playUntilBlockedAt(0);
+            scene.line.holdAt(0);
+            scene.engine.play(beforePause);
+            Expect.isTrue(scene.line.awaitBlocked(), "音频线写满，引擎停下来等");
             scene.engine.pause();
             scene.line.refuse();
-            scene.expectNoEvents("暂停中不上报");
-            scene.engine.play();
+            scene.play();
             scene.expectBroken();
         }
+        Expect.equal(beforePause.failures().size() + beforePause.finishedCount(), 0, "暂停之前的那一次什么也没收到");
         scene.expectOnlyFailure(DEVICE_LOST);
     }
 
@@ -249,19 +252,19 @@ public class PlaybackLoopFailureTest {
      */
     private static void writerOutstaysPause(File track) throws Exception {
         Expect.section("暂停等不及播放线程退出 " + format(track));
-        writerOutstays(track, 0, engine -> {
-            engine.pause();
-            engine.play();
+        writerOutstays(track, 0, scene -> {
+            scene.engine.pause();
+            scene.play();
         });
     }
 
     private static void writerOutstaysSeek(File track) throws Exception {
         Expect.section("跳转等不及播放线程退出 " + format(track));
-        writerOutstays(track, SEEK_MS, engine -> engine.seek(SEEK_MS));
+        writerOutstays(track, SEEK_MS, scene -> scene.engine.seek(SEEK_MS));
     }
 
     private interface Commands {
-        void on(StreamingEngine engine) throws Exception;
+        void on(Scene scene) throws Exception;
     }
 
     private static void writerOutstays(File track, long fromMs, Commands commands) throws Exception {
@@ -275,7 +278,7 @@ public class PlaybackLoopFailureTest {
             });
             scene.line.release();
             scene.awaitHookedWrite();
-            commands.on(scene.engine);
+            commands.on(scene);
             given.release();
             scene.expectPlaysOutFrom(track, scene.source.frameForMs(fromMs));
         }
@@ -286,7 +289,7 @@ public class PlaybackLoopFailureTest {
     /** 每次暂停都落在写到一半的时候 */
     private static void pausesLoseNothing(File track, FakeLine.Unspecified unspecified) throws Exception {
         Expect.section("反复暂停继续 " + format(track) + " " + unspecified);
-        Scene scene = new Scene(track, new FakeLine(unspecified), null);
+        Scene scene = new Scene(track, new FakeLine(unspecified));
         try (scene) {
             long frames = scene.source.frameCount();
             for (int i = 0; i < 10; i++) {
@@ -295,7 +298,7 @@ public class PlaybackLoopFailureTest {
             }
             scene.expectNoEvents("暂停不上报任何事件");
             scene.line.release();
-            scene.engine.play();
+            scene.play();
             scene.expectPlaysOutFrom(track, 0);
         }
     }
@@ -320,7 +323,7 @@ public class PlaybackLoopFailureTest {
         Scene scene = new Scene(track);
         try (scene) {
             scene.engine.setRepeat(true);
-            scene.engine.play();
+            scene.play();
             Expect.isTrue(scene.events.awaitNext(), "上报事件");
             Expect.isTrue(scene.engine.isUsable(), "引擎仍然可用");
         }
@@ -413,9 +416,9 @@ public class PlaybackLoopFailureTest {
             this.session = new PlaybackSession(this::load, this);
         }
 
-        private AudioEngine load(String trackPath, AudioEngine.Listener listener) throws IOException {
+        private AudioEngine load(String trackPath) throws IOException {
             try {
-                Scene scene = new Scene(new File(trackPath), new FakeLine(), listener);
+                Scene scene = new Scene(new File(trackPath));
                 scene.line.holdAt(0);
                 loaded.add(scene);
                 return scene.engine;
@@ -500,16 +503,15 @@ public class PlaybackLoopFailureTest {
         private final Semaphore stops = new Semaphore(0);
 
         Scene(File track) throws Exception {
-            this(track, new FakeLine(), null);
+            this(track, new FakeLine());
         }
 
-        /** @param listener 事件的去处，为 null 时记在 {@link #events} 里 */
-        Scene(File track, FakeLine line, AudioEngine.Listener listener) throws Exception {
+        Scene(File track, FakeLine line) throws Exception {
             this.line = line;
             this.source = new ProbedSource(FrameSource.open(track));
             SourceDataLine hooked = (SourceDataLine) Proxy.newProxyInstance(getClass().getClassLoader(),
                     new Class<?>[]{SourceDataLine.class}, this::onLine);
-            this.engine = StreamingEngine.openOn(source, hooked, listener == null ? events : listener);
+            this.engine = StreamingEngine.openOn(source, hooked);
         }
 
         /** 引擎对音频线的每次调用都先经过这里，替身本身办不到的时机在这里制造 */
@@ -560,8 +562,13 @@ public class PlaybackLoopFailureTest {
             playUntilBlocked();
         }
 
+        /** 出声，事件记在 {@link #events} 里 */
+        void play() throws IOException {
+            engine.play(events);
+        }
+
         void playUntilBlocked() throws Exception {
-            engine.play();
+            play();
             Expect.isTrue(line.awaitBlocked(), "音频线写满，引擎停下来等");
         }
 
@@ -577,7 +584,7 @@ public class PlaybackLoopFailureTest {
             Expect.isTrue(events.awaitNext(), "上报事件");
             Expect.isFalse(engine.isUsable(), "上报之后引擎不再可用");
             try {
-                engine.play();
+                play();
                 Expect.isTrue(false, "上报之后再出声要抛异常");
             } catch (UserFacingException e) {
                 Expect.equal(e.getMessage(), "The audio output is no longer available", "上报之后再出声的原因");

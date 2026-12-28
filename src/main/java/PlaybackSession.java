@@ -41,6 +41,10 @@ public final class PlaybackSession {
         void playbackFailed(String trackPath, String reason);
     }
 
+    /** 一首已经装载好的曲目：路径与播它的那条引擎，总是一起换 */
+    private record LoadedTrack(String path, AudioEngine engine) {
+    }
+
     /** 进度刷新间隔。200ms 足够让进度条看起来是连续的 */
     private static final long TICK_MS = 200;
 
@@ -66,10 +70,8 @@ public final class PlaybackSession {
 
     private PlaybackState state = PlaybackState.Stopped;
 
-    /** 手上留着的那一首。单槽缓存就藏在这里，不是接口的一部分 */
-    private AudioEngine engine;
-
-    private String engineTrack;
+    /** 手上留着的那一首，没有则为 null。单槽缓存就藏在这里，不是接口的一部分 */
+    private LoadedTrack loaded;
 
     private boolean repeat;
 
@@ -79,6 +81,7 @@ public final class PlaybackSession {
     /**
      * 当前这一代。每次动作换一个新对象——判活用对象同一性，
      * 不让一个裸 long 在方法之间流传（见规格的 Implementation Decisions）。
+     * 按下播放（包括暂停后继续）、停止、放掉这一首、播完与失败都换代；暂停不换。
      */
     private Object generation = new Object();
 
@@ -114,11 +117,11 @@ public final class PlaybackSession {
         synchronized (lock) {
             ticket = new Object();
             generation = ticket;
-            reusable = trackPath.equals(engineTrack) && engine != null && engine.isUsable() ? engine : null;
+            AudioEngine current = currentEngine();
+            reusable = current != null && trackPath.equals(loaded.path()) && current.isUsable() ? current : null;
             if (reusable == null) {
-                doomed = engine;
-                engine = null;
-                engineTrack = null;
+                doomed = current;
+                loaded = null;
                 // 新的一首装载完之前总时长未知，别拿上一首的顶替
                 knownDurationMs = 0;
             }
@@ -137,7 +140,7 @@ public final class PlaybackSession {
             commands.execute(() -> {
                 try {
                     if (!resume) reusable.rewind();
-                    reusable.play();
+                    reusable.play(new EngineEvents(ticket));
                 } catch (Throwable t) {
                     soundFailed(ticket, trackPath, t);
                     return;
@@ -165,7 +168,7 @@ public final class PlaybackSession {
             if (state != PlaybackState.Playing) return;
             state = PlaybackState.Paused;
             repeat = false;
-            current = engine;
+            current = currentEngine();
         }
         observer.stateChanged(PlaybackState.Paused);
         // 还在装载：装载完成时看到状态不是"播放中"，就不会出声
@@ -183,7 +186,7 @@ public final class PlaybackSession {
         long duration;
         synchronized (lock) {
             endGeneration();
-            current = engine;
+            current = currentEngine();
             duration = knownDurationMs;
         }
         if (current != null) commands.execute(current::rewind);
@@ -197,7 +200,7 @@ public final class PlaybackSession {
     public void seek(long positionMs) {
         AudioEngine current;
         synchronized (lock) {
-            current = engine;
+            current = currentEngine();
         }
         if (current != null) commands.execute(() -> current.seek(positionMs));
     }
@@ -210,9 +213,8 @@ public final class PlaybackSession {
         AudioEngine stale;
         synchronized (lock) {
             endGeneration();
-            stale = engine;
-            engine = null;
-            engineTrack = null;
+            stale = currentEngine();
+            loaded = null;
             knownDurationMs = 0;
         }
         if (stale != null) commands.execute(stale::close);
@@ -223,7 +225,7 @@ public final class PlaybackSession {
         AudioEngine current;
         synchronized (lock) {
             this.repeat = repeat;
-            current = engine;
+            current = currentEngine();
         }
         if (current != null) commands.execute(() -> current.setRepeat(repeat));
     }
@@ -235,9 +237,8 @@ public final class PlaybackSession {
             if (ticket != generation) return;
         }
         AudioEngine created;
-        EngineEvents events = new EngineEvents(trackPath);
         try {
-            created = engines.create(trackPath, events);
+            created = engines.create(trackPath);
         } catch (Throwable t) {
             Diag.log("装载失败 " + trackPath, t);
             abandon(ticket, trackPath, t);
@@ -250,11 +251,7 @@ public final class PlaybackSession {
             superseded = ticket != generation;
             stillWanted = state == PlaybackState.Playing;
             wantRepeat = repeat;
-            if (!superseded) {
-                engine = created;
-                engineTrack = trackPath;
-                events.ownEngine = created;
-            }
+            if (!superseded) loaded = new LoadedTrack(trackPath, created);
         }
         if (superseded) {
             // 装载期间已被停止或切歌取代：刚开的那条自己关掉，否则 mixer line 一直泄漏
@@ -280,7 +277,7 @@ public final class PlaybackSession {
         try {
             // 新开的一条本来就在起点，不必回零——回零只发生在复用一条已经在手上的引擎时
             if (wantRepeat) created.setRepeat(true);
-            created.play();
+            created.play(new EngineEvents(ticket));
         } catch (Throwable t) {
             soundFailed(ticket, trackPath, t);
             return;
@@ -289,27 +286,24 @@ public final class PlaybackSession {
     }
 
     /**
-     * 一条引擎报上来的事，每次装载配一个。
-     * 引擎在自己的线程上报，用户可能抢先一步停止或切歌，所以它得认得出自己说的是哪一条引擎——
-     * 旧的那一首迟到的播完或失败，不能算到换上来的这一首头上。
+     * 引擎报上来的事，每次出声配一个，带着这一次播放的代际。
+     * 引擎在自己的线程上报，用户可能抢先一步停止、重播或切歌。代际对不上就是迟到的，不理：
+     * 前一次的播完或失败，不能算到后一次头上，哪怕两次用的是同一条引擎。
      */
     private final class EngineEvents implements AudioEngine.Listener {
 
-        private final String trackPath;
+        private final Object ticket;
 
-        /** 装载完成、留在手上之后才填。由 lock 守护 */
-        private AudioEngine ownEngine;
-
-        EngineEvents(String trackPath) {
-            this.trackPath = trackPath;
+        EngineEvents(Object ticket) {
+            this.ticket = ticket;
         }
 
         @Override
         public void finished() {
             long duration;
             synchronized (lock) {
-                // 我们自己的暂停/停止引起的停止不算，引擎侧已经过滤过一层，这里再确认一次状态
-                if (!isCurrentEngine() || state != PlaybackState.Playing) return;
+                // 暂停不换代，所以还要看状态：刚暂停就报到的播完不算，继续时引擎读到末尾会再报一次
+                if (ticket != generation || state != PlaybackState.Playing) return;
                 endGeneration();
                 duration = knownDurationMs;
             }
@@ -318,19 +312,14 @@ public final class PlaybackSession {
 
         @Override
         public void failed(Throwable cause) {
-            Object ticket;
+            String trackPath;
             synchronized (lock) {
-                // 已经停止或换掉了就不算播放失败。暂停不在此列：这一首仍是用户想播的，而它已经播不下去
-                if (!isCurrentEngine() || state == PlaybackState.Stopped) return;
-                ticket = generation;
+                // 暂停不换代，照常算播放失败：这一首仍是用户想播的，而它已经播不下去
+                if (ticket != generation) return;
+                trackPath = loaded.path();
             }
             Diag.log("播放中途失败 " + trackPath, cause);
             abandon(ticket, trackPath, cause);
-        }
-
-        /** 报事的这条引擎是否还是手上那一条。调用方需持有 lock */
-        private boolean isCurrentEngine() {
-            return ownEngine != null && ownEngine == engine;
         }
     }
 
@@ -351,9 +340,8 @@ public final class PlaybackSession {
         synchronized (lock) {
             if (ticket != generation) return;
             endGeneration();
-            broken = engine;
-            engine = null;
-            engineTrack = null;
+            broken = currentEngine();
+            loaded = null;
             duration = knownDurationMs;
         }
         if (broken != null) commands.execute(broken::close);
@@ -380,6 +368,11 @@ public final class PlaybackSession {
         repeat = false;
     }
 
+    /** 手上那一首的引擎，没有则为 null。调用方需持有 lock */
+    private AudioEngine currentEngine() {
+        return loaded == null ? null : loaded.engine();
+    }
+
     private void notifyStopped(long durationMs) {
         observer.stateChanged(PlaybackState.Stopped);
         observer.progressChanged(new Progress(0, durationMs));
@@ -399,7 +392,7 @@ public final class PlaybackSession {
             AudioEngine current;
             synchronized (lock) {
                 if (ticket != generation) return;
-                current = engine;
+                current = currentEngine();
             }
             Progress progress = current.progress();
             // 读完之后再确认一次：这中间可能已经被停止或换了曲目，
