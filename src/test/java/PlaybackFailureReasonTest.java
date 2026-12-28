@@ -116,19 +116,33 @@ public class PlaybackFailureReasonTest {
     // ================= 小工具 =================
 
     /** 播放失败的来处 */
-    private enum Stage { 装载, 出声, 播到中途 }
+    private enum Stage {
+        LOADING("装载"), STARTING("出声"), MIDPLAY("播到中途");
+
+        /** 失败信息里怎么称呼它 */
+        private final String label;
+
+        Stage(String label) {
+            this.label = label;
+        }
+
+        @Override
+        public String toString() {
+            return label;
+        }
+    }
 
     /** 让一首曲目在这个阶段因这个异常失败，返回通知里给用户看的原因；一直没有通知则为 null */
     private static String reasonShown(Stage stage, Throwable cause) throws Exception {
         CompletableFuture<FakeEngine> loaded = new CompletableFuture<>();
         Notices notices = play("a.wav", trackPath -> {
-            if (stage == Stage.装载) FakeEngine.<RuntimeException>throwAny(cause);
+            if (stage == Stage.LOADING) FakeEngine.<RuntimeException>throwAny(cause);
             FakeEngine engine = new FakeEngine(trackPath);
-            if (stage == Stage.出声) engine.setPlayFailure(cause);
+            if (stage == Stage.STARTING) engine.setPlayFailure(cause);
             loaded.complete(engine);
             return engine;
         });
-        if (stage == Stage.播到中途) {
+        if (stage == Stage.MIDPLAY) {
             notices.sounding.get(Await.LIMIT_MS, TimeUnit.MILLISECONDS);
             loaded.join().breakDown(cause);
         }

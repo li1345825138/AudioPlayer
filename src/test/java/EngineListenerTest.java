@@ -1,6 +1,3 @@
-import javax.sound.sampled.LineUnavailableException;
-import java.io.File;
-import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.util.Arrays;
@@ -21,11 +18,11 @@ import java.util.concurrent.TimeUnit;
 public class EngineListenerTest {
 
     public static void main(String[] args) throws Exception {
-        EngineRig.Sample wav = EngineRig.Sample.wav(20_000);
-        for (EngineRig.Sample sample : List.of(wav, EngineRig.Sample.mp3(100))) {
-            EngineRig.run("播完、回零后再播一遍", sample, EngineListenerTest::eachPlayReportsToItsOwnListener);
-            EngineRig.run("暂停后继续", sample, EngineListenerTest::resumedPlayReportsToTheNewListener);
-            EngineRig.run("跳转后播完，回零再播", sample, EngineListenerTest::seekKeepsTheListener);
+        EngineRig.KnownTrack wav = EngineRig.KnownTrack.wav(20_000);
+        for (EngineRig.KnownTrack track : List.of(wav, EngineRig.KnownTrack.mp3(100))) {
+            EngineRig.run("播完、回零后再播一遍", track, EngineListenerTest::eachPlayReportsToItsOwnListener);
+            EngineRig.run("暂停后继续", track, EngineListenerTest::resumedPlayReportsToTheNewListener);
+            EngineRig.run("跳转后播完，回零再播", track, EngineListenerTest::seekKeepsTheListener);
         }
         for (FakeLine.Unspecified unspecified : FakeLine.Unspecified.ALL) {
             failureGoesToTheCurrentListener(unspecified);
@@ -87,11 +84,11 @@ public class EngineListenerTest {
         Expect.section("后一次播到中途读不下去，WAV，" + unspecified);
         RecordedEvents first = new RecordedEvents();
         RecordedEvents second = new RecordedEvents();
-        EngineRig rig = new EngineRig(EngineRig.Sample.wav(20_000), unspecified);
+        EngineRig rig = new EngineRig(EngineRig.KnownTrack.wav(20_000), unspecified);
         try (rig) {
             rig.engine.play(first);
             Expect.isTrue(first.awaitNext(), "前一次播完");
-            TempFiles.truncate(rig.sample.file(), rig.sample.file().length() / 2);
+            TempFiles.truncate(rig.track.file(), rig.track.file().length() / 2);
             rig.engine.rewind();
             rig.engine.play(second);
             Expect.isTrue(second.awaitNext(), "后一次停下，报给后一次的监听者");
@@ -102,19 +99,21 @@ public class EngineListenerTest {
     }
 
     /** 引擎已经判定播完、还没报到会话的那一刻，用户接连按了停止和播放。卡住的只是上报，其余都按真实的先后发生 */
-    private static void sessionIgnoresTheEarlierRun(EngineRig.Sample sample, FakeLine.Unspecified unspecified) throws Exception {
-        Expect.section("接上播放会话，前一遍迟到的播完，" + sample.name() + "，" + unspecified);
-        String track = sample.file().getPath();
-        FakeLine line = new FakeLine(unspecified);
+    private static void sessionIgnoresTheEarlierRun(EngineRig.KnownTrack track, FakeLine.Unspecified unspecified) throws Exception {
+        Expect.section("接上播放会话，前一遍迟到的播完，" + track.name() + "，" + unspecified);
+        String path = track.file().getPath();
+        EngineRig rig = new EngineRig(track, unspecified);
+        FakeLine line = rig.line;
         LateReport late = new LateReport();
         RecordedNotices notices = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(path -> late.holdReportsOf(openOn(line, path)), notices);
+        // 两遍播的是同一首，会话只装载一次，之后一直是这条引擎
+        PlaybackSession session = new PlaybackSession(trackPath -> late.holdReportsOf(rig.engine), notices);
 
-        session.play(track);
+        session.play(path);
         Expect.isTrue(await(late.decided), "前一遍播完，正要上报");
         line.holdAt(line.getLongFramePosition() + 5_000);   // 后一遍播到四分之一就停住
         session.stop();
-        session.play(track);
+        session.play(path);
         late.letThrough.countDown();
         Expect.isTrue(await(late.delivered), "停止并重播之后，前一遍的播完才报到会话");
 
@@ -125,20 +124,12 @@ public class EngineListenerTest {
         Expect.isTrue(Await.until(() -> notices.count(PlaybackState.Stopped) == 2), "后一遍自己播完，回到停止");
         Expect.equal(notices.states(), List.of(PlaybackState.Playing, PlaybackState.Stopped,
                 PlaybackState.Playing, PlaybackState.Stopped), "停止只报了用户按下的与后一遍播完的");
-        Expect.isTrue(Arrays.equals(line.writtenSinceFlush(), sample.pcm()), "后一遍从头到尾完整写出");
+        Expect.isTrue(Arrays.equals(line.writtenSinceFlush(), track.pcm()), "后一遍从头到尾完整写出");
         Expect.equal(notices.failures(), List.of(), "没有播放失败提示");
         session.forget();
     }
 
     // ================= 小工具 =================
-
-    private static StreamingEngine openOn(FakeLine line, String trackPath) throws IOException {
-        try {
-            return StreamingEngine.openOn(FrameSource.open(new File(trackPath)), line);
-        } catch (LineUnavailableException e) {
-            throw new IllegalStateException(e);
-        }
-    }
 
     /** 把引擎的"自己播完"卡在上报途中：引擎已经判定，会话还没收到 */
     private static final class LateReport {
