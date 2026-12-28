@@ -89,7 +89,14 @@ final class FakeEngine implements AudioEngine {
 
     /** 伪造一次"曲目播完了" */
     void finish() {
-        listener.stopped();
+        listener.finished();
+    }
+
+    /** 伪造一次"播到中途出错停下"，这句话就是失败原因 */
+    void breakDown(String reason) {
+        // 与生产适配器同一条契约：报出来的时候，这条引擎已经不可用
+        usable = false;
+        listener.failed(new IOException(reason));
     }
 
     void setUsable(boolean usable) {
