@@ -104,8 +104,8 @@ public final class WavFrameSource implements FrameSource {
         while (total < requested) {
             int read = file.read(buffer, offset + total, requested - total);
             if (read < 0) {
-                if (total == 0) return -1;
-                throw new EOFException("data 区中途截断");
+                // 还没到总帧数，文件却没有数据了：打开之后被截短。返回 -1 会被当成正常播完
+                throw new EOFException("The file could not be read to the end: it was cut short after it was opened");
             }
             total += read;
         }

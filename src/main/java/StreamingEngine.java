@@ -76,7 +76,7 @@ public final class StreamingEngine implements AudioEngine {
     /**
      * 打开曲目并准备好音频线。只解析头部，不读音频数据，耗时以毫秒计。
      * @param trackPath 曲目文件路径
-     * @param listener 引擎侧事件（曲目播完 / 被外力停）的去处
+     * @param listener 引擎侧事件（自己播完 / 出错停下）的去处
      * @return 已经装载好的引擎
      * @throws IOException 装载失败，异常信息是写给用户看的原因
      */
@@ -259,6 +259,7 @@ public final class StreamingEngine implements AudioEngine {
         byte[] buffer = new byte[bufferBytes(source.format())];
         while (true) {
             int read = -1;
+            IOException broken = null;
             synchronized (lock) {
                 if (!canSound()) return;
                 try {
@@ -269,13 +270,14 @@ public final class StreamingEngine implements AudioEngine {
                         continue;
                     }
                 } catch (IOException e) {
-                    // 读盘坏了就没有声音可出：收成停止并报给会话，别把界面留在"播放中"
+                    // 读盘坏了就没有声音可出：收成停止，出了锁再报给会话，别让它被当成播完
                     Diag.log("播放循环读帧失败", e);
                     fail(e);
+                    broken = e;
                 }
             }
-            if (failed) {
-                listener.stopped();
+            if (broken != null) {
+                listener.failed(broken);
                 return;
             }
             if (read < 0) {
@@ -304,7 +306,7 @@ public final class StreamingEngine implements AudioEngine {
             natural = canSound();
             if (natural) playing = false;
         }
-        if (natural) listener.stopped();
+        if (natural) listener.finished();
     }
 
     /** 播放循环是否还该出声。关闭与出声失败都会把 playing 一并收掉，不必另查。调用方需持有 lock */

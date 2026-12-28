@@ -15,7 +15,7 @@ public interface AudioEngineFactory {
 
     /**
      * @param trackPath 曲目路径
-     * @param listener 引擎侧事件（播完了 / 被外力停）
+     * @param listener 引擎侧事件（自己播完 / 出错停下）
      * @return 已经装载好的引擎
      * @throws IOException 装载失败：文件损坏、格式不受支持，或音频设备打不开。
      *                     异常信息就是失败原因，会原样显示给用户，所以要用英文写成用户看得懂的一句话

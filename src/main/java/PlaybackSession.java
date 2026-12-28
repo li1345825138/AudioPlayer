@@ -224,8 +224,9 @@ public final class PlaybackSession {
     /** 装载一首（开帧源与音频线）。要碰音频设备，所以整段都在命令线程上 */
     private void load(String trackPath, Object ticket) {
         AudioEngine created;
+        EngineEvents events = new EngineEvents(trackPath);
         try {
-            created = engines.create(trackPath, this::onEngineStopped);
+            created = engines.create(trackPath, events);
         } catch (Throwable t) {
             Diag.log("装载失败 " + trackPath, t);
             abandon(ticket, trackPath, reasonOf(t));
@@ -241,6 +242,7 @@ public final class PlaybackSession {
             if (!superseded) {
                 engine = created;
                 engineTrack = trackPath;
+                events.source = created;
             }
         }
         if (superseded) {
@@ -275,8 +277,42 @@ public final class PlaybackSession {
         startTicking(ticket);
     }
 
-    /** 引擎自己停下来了：曲目播完，或被外力停掉 */
-    private void onEngineStopped() {
+    /**
+     * 一条引擎报上来的事，每次装载配一个。
+     * 引擎在自己的线程上报，用户可能抢先一步停止或切歌，所以它得认得出自己说的是哪一条引擎——
+     * 旧的那一首迟到的失败，不能算到换上来的这一首头上。
+     */
+    private final class EngineEvents implements AudioEngine.Listener {
+
+        private final String trackPath;
+
+        /** 装载完成、留在手上之后才填。由 lock 守护 */
+        private AudioEngine source;
+
+        EngineEvents(String trackPath) {
+            this.trackPath = trackPath;
+        }
+
+        @Override
+        public void finished() {
+            onEngineFinished();
+        }
+
+        @Override
+        public void failed(Throwable cause) {
+            Object ticket;
+            synchronized (lock) {
+                // 已经停止或换掉了就不算播放失败。暂停不在此列：这一首仍是用户想播的，而它已经播不下去
+                if (source == null || source != engine || state == PlaybackState.Stopped) return;
+                ticket = generation;
+            }
+            Diag.log("播放中途失败 " + trackPath, cause);
+            abandon(ticket, trackPath, reasonOf(cause));
+        }
+    }
+
+    /** 曲目自己播完了 */
+    private void onEngineFinished() {
         long duration;
         synchronized (lock) {
             // 我们自己的暂停/停止引起的停止不算，引擎侧已经过滤过一层，这里再确认一次状态
