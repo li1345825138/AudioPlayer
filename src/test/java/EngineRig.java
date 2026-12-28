@@ -38,7 +38,7 @@ final class EngineRig implements AutoCloseable {
             Runnable action = beforeNextWrite.getAndSet(null);
             if (action != null) action.run();
         });
-        this.engine = StreamingEngine.openOn(new WatchedSource(FrameSource.open(sample.file())), line, events);
+        this.engine = StreamingEngine.openOn(new WatchedSource(FrameSource.open(sample.file())), line);
     }
 
     /** 一个场景。中途抛出异常只算这个场景失败，其余的照跑 */
@@ -66,7 +66,7 @@ final class EngineRig implements AutoCloseable {
     // ================= 操作 =================
 
     void play() throws IOException {
-        engine.play();
+        engine.play(events);
     }
 
     /** 出声，等音频线走到这一帧停住（按音频线的位置计），引擎写满了等在那里 */
