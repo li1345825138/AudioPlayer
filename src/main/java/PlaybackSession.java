@@ -280,7 +280,7 @@ public final class PlaybackSession {
     /**
      * 一条引擎报上来的事，每次装载配一个。
      * 引擎在自己的线程上报，用户可能抢先一步停止或切歌，所以它得认得出自己说的是哪一条引擎——
-     * 旧的那一首迟到的失败，不能算到换上来的这一首头上。
+     * 旧的那一首迟到的播完或失败，不能算到换上来的这一首头上。
      */
     private final class EngineEvents implements AudioEngine.Listener {
 
@@ -295,7 +295,14 @@ public final class PlaybackSession {
 
         @Override
         public void finished() {
-            onEngineFinished();
+            long duration;
+            synchronized (lock) {
+                // 我们自己的暂停/停止引起的停止不算，引擎侧已经过滤过一层，这里再确认一次状态
+                if (!isCurrentEngine() || state != PlaybackState.Playing) return;
+                endGeneration();
+                duration = knownDurationMs;
+            }
+            notifyStopped(duration);
         }
 
         @Override
@@ -303,24 +310,17 @@ public final class PlaybackSession {
             Object ticket;
             synchronized (lock) {
                 // 已经停止或换掉了就不算播放失败。暂停不在此列：这一首仍是用户想播的，而它已经播不下去
-                if (source == null || source != engine || state == PlaybackState.Stopped) return;
+                if (!isCurrentEngine() || state == PlaybackState.Stopped) return;
                 ticket = generation;
             }
             Diag.log("播放中途失败 " + trackPath, cause);
             abandon(ticket, trackPath, reasonOf(cause));
         }
-    }
 
-    /** 曲目自己播完了 */
-    private void onEngineFinished() {
-        long duration;
-        synchronized (lock) {
-            // 我们自己的暂停/停止引起的停止不算，引擎侧已经过滤过一层，这里再确认一次状态
-            if (state != PlaybackState.Playing) return;
-            endGeneration();
-            duration = knownDurationMs;
+        /** 报事的这条引擎是否还是手上那一条。调用方需持有 lock */
+        private boolean isCurrentEngine() {
+            return source != null && source == engine;
         }
-        notifyStopped(duration);
     }
 
     /** 出声失败：收尾一次，别把界面留在"播放中" */
