@@ -118,6 +118,9 @@ final class FakeEngine implements AudioEngine {
 
         final List<FakeEngine> created = Collections.synchronizedList(new ArrayList<>());
 
+        /** 每次装载请求打开的路径，按先后顺序。"选中的是不是那个文件"就看它 */
+        final List<String> requested = Collections.synchronizedList(new ArrayList<>());
+
         /** 装载闸门：不为 null 时每次装载都卡在这里，模拟"读盘要几秒" */
         volatile CountDownLatch gate;
 
@@ -135,6 +138,7 @@ final class FakeEngine implements AudioEngine {
 
         @Override
         public AudioEngine create(String trackPath, AudioEngine.Listener listener) {
+            requested.add(trackPath);
             if (failNext) {
                 failNext = false;
                 throw new IllegalStateException("装载失败");
