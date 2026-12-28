@@ -301,8 +301,10 @@ public class WavFrameSourceTest {
             WavFrameSource source = WavFrameSource.open(wav);
             source.close();
             Expect.equal(failureOf(() -> source.read(new byte[16], 0, 16)), IOException.class, "播放中读不了");
-            // Repeat 的回跳也在播放循环里，失败了同样会报给用户
-            Expect.equal(failureOf(() -> source.seekFrame(0)), IOException.class, "跳转不了");
+            // 跳转只记位置。读不了要到下一次读取才抛出，那时在播放循环里，才会报给用户
+            Expect.equal(failureOf(() -> source.seekFrame(100)), null, "跳转本身不抛");
+            Expect.equal(source.positionFrame(), 100L, "跳转记下了位置");
+            Expect.equal(failureOf(() -> source.read(new byte[16], 0, 16)), IOException.class, "跳转之后的下一次读取抛出");
         } finally {
             cleanup(wav);
         }
