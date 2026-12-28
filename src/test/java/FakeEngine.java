@@ -32,6 +32,9 @@ final class FakeEngine implements AudioEngine {
     /** 不为 null 时一出声就抛出它，用来伪造"引擎坏了" */
     private volatile Throwable playFailure;
 
+    /** 不为 null 时一读进度就抛出它。生产适配器读进度不抛，用来伪造"没料到的意外" */
+    private volatile Throwable progressFailure;
+
     FakeEngine(String trackPath) {
         this.trackPath = trackPath;
     }
@@ -73,6 +76,8 @@ final class FakeEngine implements AudioEngine {
 
     @Override
     public Progress progress() {
+        Throwable failure = progressFailure;
+        if (failure != null) FakeEngine.<RuntimeException>throwAny(failure);
         return progress;
     }
 
@@ -131,6 +136,11 @@ final class FakeEngine implements AudioEngine {
         this.playFailure = cause;
     }
 
+    /** 之后一读进度就抛出这个异常 */
+    void setProgressFailure(Throwable cause) {
+        this.progressFailure = cause;
+    }
+
     /** 抛出任意一种异常，不管接口有没有声明：真实的引擎里，没料到的那些也不会先声明 */
     @SuppressWarnings("unchecked")
     static <T extends Throwable> void throwAny(Throwable cause) throws T {
@@ -179,6 +189,9 @@ final class FakeEngine implements AudioEngine {
         /** 下一次装载出来的引擎一出声就失败，这句话是程序写给用户看的原因，null 表示正常出声 */
         volatile String playFailureNext;
 
+        /** 下一次装载出来的引擎一读进度就抛出它，null 表示正常读出 */
+        volatile Throwable progressFailureNext;
+
         /** 下一次装载出来的曲目总时长（毫秒）。真实引擎装载完就能报出总长 */
         volatile long durationNext;
 
@@ -201,6 +214,10 @@ final class FakeEngine implements AudioEngine {
             if (playFailureNext != null) {
                 engine.setPlayFailure(playFailureNext);
                 playFailureNext = null;
+            }
+            if (progressFailureNext != null) {
+                engine.setProgressFailure(progressFailureNext);
+                progressFailureNext = null;
             }
             if (durationNext > 0) {
                 engine.setProgress(0, durationNext);

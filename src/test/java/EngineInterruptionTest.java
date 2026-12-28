@@ -22,12 +22,12 @@ public class EngineInterruptionTest {
 
     public static void main(String[] args) throws Exception {
         // 都是音频线一秒缓冲的五倍长
-        for (EngineRig.Sample sample : List.of(EngineRig.Sample.wav(40_000), EngineRig.Sample.mp3(200))) {
-            EngineRig.run("反复暂停与继续", sample, EngineInterruptionTest::pausesAndContinues);
-            EngineRig.run("暂停落在写入之前", sample, EngineInterruptionTest::pausesJustBeforeWriting);
+        for (EngineRig.KnownTrack track : List.of(EngineRig.KnownTrack.wav(40_000), EngineRig.KnownTrack.mp3(200))) {
+            EngineRig.run("反复暂停与继续", track, EngineInterruptionTest::pausesAndContinues);
+            EngineRig.run("暂停落在写入之前", track, EngineInterruptionTest::pausesJustBeforeWriting);
         }
-        for (EngineRig.Sample sample : List.of(EngineRig.Sample.wav(12_000), EngineRig.Sample.mp3(60))) {
-            staysSilentWhenInterrupted(sample);
+        for (EngineRig.KnownTrack track : List.of(EngineRig.KnownTrack.wav(12_000), EngineRig.KnownTrack.mp3(60))) {
+            staysSilentWhenInterrupted(track);
         }
 
         System.exit(Expect.report(EngineInterruptionTest.class));
@@ -35,25 +35,25 @@ public class EngineInterruptionTest {
 
     /** 前面的二十来次打断写到一半的内容，最后几次落在尾音里 */
     private static void pausesAndContinues(EngineRig rig) throws Exception {
-        EngineRig.Sample sample = rig.sample;
-        Expect.equal(rig.engine.progress(), new Progress(0, sample.ms(sample.frames())), "还没出声时的进度");
+        EngineRig.KnownTrack track = rig.track;
+        Expect.equal(rig.engine.progress(), new Progress(0, track.ms(track.frames())), "还没出声时的进度");
 
         List<Long> expected = new ArrayList<>();
         List<Long> whilePlaying = new ArrayList<>();
         List<Long> whilePaused = new ArrayList<>();
         int midWrite = 0;
         for (int i = 1; i <= PAUSES; i++) {
-            long at = (long) i * sample.frames() / (PAUSES + 1);
+            long at = (long) i * track.frames() / (PAUSES + 1);
             rig.playTo(at);
             byte[] written = rig.line.written();
-            byte[] soFar = sample.between(0, at + sample.frame(1000));
+            byte[] soFar = track.between(0, at + track.frame(1000));
             if (!Arrays.equals(written, soFar)) {
                 // 已经丢了或重了，再往后也对不上，不必把剩下的暂停做完
                 EngineRig.expectSame(written, soFar, "第 " + i + " 次停住时写出的内容");
                 return;
             }
-            if (written.length < sample.pcm().length) midWrite++;
-            expected.add(sample.ms(at));
+            if (written.length < track.pcm().length) midWrite++;
+            expected.add(track.ms(at));
             whilePlaying.add(rig.positionMs());
             rig.engine.pause();
             whilePaused.add(rig.positionMs());
@@ -66,8 +66,8 @@ public class EngineInterruptionTest {
 
         rig.play();
         rig.playOut();
-        EngineRig.expectSame(rig.line.written(), sample.pcm(), "写出的内容不丢不重");
-        Expect.equal(rig.positionMs(), sample.ms(sample.frames()), "播完时的进度是总时长");
+        EngineRig.expectSame(rig.line.written(), track.pcm(), "写出的内容不丢不重");
+        Expect.equal(rig.positionMs(), track.ms(track.frames()), "播完时的进度是总时长");
         rig.closeAndExpect(1, 0);
     }
 
@@ -76,9 +76,9 @@ public class EngineInterruptionTest {
      * 这时 write 收不下整块，甚至一个字节也不收，没写进去的仍要留到继续时补上。
      */
     private static void pausesJustBeforeWriting(EngineRig rig) throws Exception {
-        EngineRig.Sample sample = rig.sample;
-        long start = sample.frame(300);
-        long step = sample.frame(20);
+        EngineRig.KnownTrack track = rig.track;
+        long start = track.frame(300);
+        long step = track.frame(20);
         rig.playTo(start);
         rig.engine.pause();
         for (int i = 1; i <= 3; i++) {
@@ -89,11 +89,11 @@ public class EngineInterruptionTest {
             rig.play();
             paused.get(FakeLine.WAIT_SECONDS, TimeUnit.SECONDS);
             rig.expectPlayerExited("暂停返回时");
-            Expect.equal(rig.positionMs(), sample.ms(start + i * step), "暂停之后的进度");
+            Expect.equal(rig.positionMs(), track.ms(start + i * step), "暂停之后的进度");
         }
         rig.play();
         rig.playOut();
-        EngineRig.expectSame(rig.line.written(), sample.pcm(), "写出的内容不丢不重");
+        EngineRig.expectSame(rig.line.written(), track.pcm(), "写出的内容不丢不重");
         rig.closeAndExpect(1, 0);
     }
 
@@ -108,7 +108,7 @@ public class EngineInterruptionTest {
     }
 
     /** 每一种打断，分别落在写到一半时与尾音里，都不上报任何事件 */
-    private static void staysSilentWhenInterrupted(EngineRig.Sample sample) {
+    private static void staysSilentWhenInterrupted(EngineRig.KnownTrack track) {
         Map<String, Consumer<StreamingEngine>> interruptions = new LinkedHashMap<>();
         interruptions.put("暂停", StreamingEngine::pause);
         interruptions.put("回零", StreamingEngine::rewind);
@@ -116,18 +116,18 @@ public class EngineInterruptionTest {
         interruptions.put("关闭", StreamingEngine::close);
 
         Map<String, Long> moments = new LinkedHashMap<>();
-        moments.put("写到一半", sample.frame(100));
-        moments.put("尾音里", sample.frames() - 1L);
+        moments.put("写到一半", track.frame(100));
+        moments.put("尾音里", track.frames() - 1L);
 
         interruptions.forEach((name, interrupt) -> moments.forEach((moment, at) -> {
-            EngineRig.run(moment + name, sample, rig -> {
+            EngineRig.run(moment + name, track, rig -> {
                 rig.playTo(at);
-                Expect.equal(rig.line.written().length == sample.pcm().length, moment.equals("尾音里"),
+                Expect.equal(rig.line.written().length == track.pcm().length, moment.equals("尾音里"),
                         "只有落在尾音里时，整首已经写完");
                 interrupt.accept(rig.engine);
                 rig.closeAndExpect(0, 0);
             });
-            EngineRig.run(moment + "暂停再" + name, sample, rig -> {
+            EngineRig.run(moment + "暂停再" + name, track, rig -> {
                 rig.playTo(at);
                 rig.engine.pause();
                 interrupt.accept(rig.engine);

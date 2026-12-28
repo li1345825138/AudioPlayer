@@ -11,22 +11,22 @@ public class StreamingEngineTest {
 
     public static void main(String[] args) throws Exception {
         // 都比音频线一秒的缓冲长几倍，中间必然要写满几次
-        playsToTheEnd(EngineRig.Sample.wav(20_000));
-        playsToTheEnd(EngineRig.Sample.mp3(100));
+        playsToTheEnd(EngineRig.KnownTrack.wav(20_000));
+        playsToTheEnd(EngineRig.KnownTrack.mp3(100));
 
         System.exit(Expect.report(StreamingEngineTest.class));
     }
 
-    private static void playsToTheEnd(EngineRig.Sample sample) throws Exception {
-        Expect.section("从头播完 " + sample.name());
-        byte[] expected = sample.pcm();
-        EngineRig rig = new EngineRig(sample, FakeLine.Unspecified.JDK);
+    private static void playsToTheEnd(EngineRig.KnownTrack track) throws Exception {
+        Expect.section("从头播完 " + track.name());
+        byte[] expected = track.pcm();
+        EngineRig rig = new EngineRig(track, FakeLine.Unspecified.JDK);
         try (rig) {
             Expect.isTrue(rig.playsTo(0), "音频线写满后，引擎停下来等");
             Expect.equal(rig.line.written().length, rig.line.getBufferSize(), "等的时候恰好写满一个缓冲");
 
             // 只剩最后一帧没有渲染：该写的都写完了，还差尾音
-            rig.line.holdAt(sample.frames() - 1);
+            rig.line.holdAt(track.frames() - 1);
             Expect.isTrue(rig.line.awaitBlocked(), "写完之后等尾音播完");
             Expect.equal(rig.events.finishedCount(), 0, "尾音没播完，不报自己播完");
 

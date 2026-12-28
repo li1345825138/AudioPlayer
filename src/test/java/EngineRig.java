@@ -9,7 +9,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 引擎断言共用的一套装配：真实的引擎与帧源，接在 {@link FakeLine} 上，一个场景用一套。
- * 引擎怎么装好、怎么出声只写在这里，接口变了只改这一处。
+ * 仍有两处不从这里装配，直接调用引擎的测试入口，接口变了要一并改：{@link StreamingEngineSeekTest} 里用自造帧源的那一段；
+ * {@link ListenerHandoverTest}，它靠改写引擎的字节码工作，牵进来的类越少越好。
  *
  * @author li1345825138
  * @date 12/28/2026
@@ -19,7 +20,7 @@ class EngineRig implements AutoCloseable {
     /** 帧源至多被读这么多次，远超任何一个场景的需要。播放循环空转时到此为止，不让它拖住构建或写满内存 */
     private static final int MAX_READS = 1000;
 
-    final Sample sample;
+    final KnownTrack track;
     final FakeLine line;
     final FrameSource source;
     final RecordedEvents events = new RecordedEvents();
@@ -34,21 +35,21 @@ class EngineRig implements AutoCloseable {
 
     private final AtomicReference<Runnable> beforeNextWrite = new AtomicReference<>();
 
-    EngineRig(Sample sample, FakeLine.Unspecified unspecified) throws Exception {
+    EngineRig(KnownTrack track, FakeLine.Unspecified unspecified) throws Exception {
         FakeLine line = new FakeLine(unspecified);
-        this(sample, line, line);
+        this(track, line, line);
     }
 
     /** @param seenByEngine 引擎拿到的音频线：line 本身，或者在它外面又包了一层、最后仍落到它上面的 */
-    EngineRig(Sample sample, FakeLine line, SourceDataLine seenByEngine) throws Exception {
-        this.sample = sample;
+    EngineRig(KnownTrack track, FakeLine line, SourceDataLine seenByEngine) throws Exception {
+        this.track = track;
         this.line = line;
         line.beforeWrite(() -> {
             player = Thread.currentThread();
             Runnable action = beforeNextWrite.getAndSet(null);
             if (action != null) action.run();
         });
-        this.source = new WatchedSource(FrameSource.open(sample.file()));
+        this.source = new WatchedSource(FrameSource.open(track.file()));
         this.engine = StreamingEngine.openOn(source, seenByEngine);
     }
 
@@ -62,11 +63,11 @@ class EngineRig implements AutoCloseable {
     private static boolean stuck;
 
     /** 对音频线文档没有说死的每一种可能各跑一遍 */
-    static void run(String name, Sample sample, Scenario scenario) {
+    static void run(String name, KnownTrack track, Scenario scenario) {
         for (FakeLine.Unspecified unspecified : FakeLine.Unspecified.ALL) {
             if (stuck) return;
-            Expect.section(name + "，" + sample.name() + "，" + unspecified);
-            try (EngineRig rig = new EngineRig(sample, unspecified)) {
+            Expect.section(name + "，" + track.name() + "，" + unspecified);
+            try (EngineRig rig = new EngineRig(track, unspecified)) {
                 scenario.run(rig);
             } catch (Exception e) {
                 Expect.equal(e, null, "场景走到最后");
@@ -184,21 +185,21 @@ class EngineRig implements AutoCloseable {
      * 一首合成曲目，连同不经过引擎读出的整首 PCM。
      * @param name 失败信息里怎么称呼它
      */
-    record Sample(String name, File file, AudioFormat audioFormat, byte[] pcm) {
+    record KnownTrack(String name, File file, AudioFormat audioFormat, byte[] pcm) {
 
-        static Sample wav(int frames) throws IOException {
+        static KnownTrack wav(int frames) throws IOException {
             return of(SampleTrack.wav(frames));
         }
 
-        static Sample mp3(int mp3Frames) throws IOException {
+        static KnownTrack mp3(int mp3Frames) throws IOException {
             return of(SampleTrack.mp3(mp3Frames));
         }
 
         /** 已经写好的一首，叫什么由扩展名决定 */
-        static Sample of(File file) throws IOException {
+        static KnownTrack of(File file) throws IOException {
             String name = file.getName().endsWith(".wav") ? "WAV" : "MP3";
             try (FrameSource source = FrameSource.open(file)) {
-                return new Sample(name, file, source.format(), SampleTrack.pcm(file));
+                return new KnownTrack(name, file, source.format(), SampleTrack.pcm(file));
             }
         }
 

@@ -18,9 +18,14 @@ import java.util.concurrent.TimeUnit;
  * 再用 {@link #awaitBlocked} 等引擎真的停在那里，时机因此由测试决定，不靠睡一段时间去碰。
  * 开着 Repeat 时必须先 holdAt，否则引擎会一直写下去，直到内存用完。
  *
- * 文档没有说死的两处见 {@link Unspecified}，两种可能都能切换。另有几处只取一种，都照 JDK 自己的实现（DirectAudioDevice）：
- * - 停线让 drain 返回。文档写的是停着的线会让 drain 一直等到重新开始，JDK 并不等，而引擎的暂停与停止依赖它返回。
+ * 文档没有说死的两处见 {@link Unspecified}，两种可能都能切换。另有几处只取一种，
+ * 各自为什么见 docs/adr/2026-12-28-output-line-replaceable-in-tests.md，两边要一起改：
+ * - 停线让 drain 返回。文档写的是停着的线会让 drain 一直等到重新开始，JDK（DirectAudioDevice）并不等。
  * - 关闭之后 write 返回 0，位置是 0。
+ * - write 与 drain 不理会线程中断。
+ * - 缓冲恰好是引擎要求的那么大。
+ * - 冲刷把缓冲里的全部丢掉。
+ * - 缓冲或写入的字节数不是整数帧、对已经打开的线再打开一次，都一定抛异常。
  *
  * 引擎没有用到的方法一律抛 UnsupportedOperationException，不去猜它们该返回什么。
  *

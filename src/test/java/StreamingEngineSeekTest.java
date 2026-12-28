@@ -16,8 +16,8 @@ public class StreamingEngineSeekTest {
 
     public static void main(String[] args) throws Exception {
         // 都有两秒多，比音频线一秒的缓冲长，暂停与跳转时总有没播完的
-        EngineRig.Sample wav = EngineRig.Sample.wav(20_000);
-        EngineRig.Sample mp3 = EngineRig.Sample.mp3(100);
+        EngineRig.KnownTrack wav = EngineRig.KnownTrack.wav(20_000);
+        EngineRig.KnownTrack mp3 = EngineRig.KnownTrack.mp3(100);
         // 冲刷掉的算不算进位置、停着时收不收数据，都可能影响跳转之后的进度，EngineRig.run 四种都跑
         EngineRig.run("进度读数", wav, rig -> progress(rig, 2500));
         EngineRig.run("进度读数", mp3, rig -> progress(rig, 2612));
@@ -33,7 +33,7 @@ public class StreamingEngineSeekTest {
         StreamingEngine engine = rig.engine;
         FakeLine line = rig.line;
         // 四分之一秒的帧数，两种格式都除得尽
-        int quarter = (int) rig.sample.audioFormat().getFrameRate() / 4;
+        int quarter = (int) rig.track.audioFormat().getFrameRate() / 4;
         Expect.equal(engine.progress(), new Progress(0, totalMs), "没播过时在开头");
 
         playFor(rig, quarter * 2);
@@ -62,7 +62,7 @@ public class StreamingEngineSeekTest {
         line.release();
         Expect.isTrue(rig.events.awaitNext(), "放行后播完");
         Expect.equal(engine.progress(), new Progress(totalMs, totalMs), "播完时在末尾");
-        Expect.isTrue(Arrays.equals(line.writtenSinceFlush(), rig.sample.from(quarter)),
+        Expect.isTrue(Arrays.equals(line.writtenSinceFlush(), rig.track.from(quarter)),
                 "跳转之后写出的，恰好是从最后一次跳到的位置到末尾");
 
         line.holdAt(line.getLongFramePosition());
@@ -71,10 +71,10 @@ public class StreamingEngineSeekTest {
         playFor(rig, quarter);
         Expect.equal(engine.progress(), new Progress(250, totalMs), "回零之后再播，从开头走起");
         byte[] again = line.writtenSinceFlush();
-        Expect.isTrue(again.length > 0 && Arrays.equals(again, Arrays.copyOf(rig.sample.pcm(), again.length)),
+        Expect.isTrue(again.length > 0 && Arrays.equals(again, Arrays.copyOf(rig.track.pcm(), again.length)),
                 "回零之后写出的，从第 0 帧开始");
         engine.setRepeat(true);
-        playFor(rig, rig.sample.frames());
+        playFor(rig, rig.track.frames());
         Expect.equal(engine.progress(), new Progress(250, totalMs), "Repeat 的第二轮从头算起");
 
         engine.close();
@@ -84,14 +84,14 @@ public class StreamingEngineSeekTest {
     }
 
     /** 跳转与回零本身不读盘，也不上报；读不了要等播放循环真的去读，才作为播到中途失败上报，而且只有一次 */
-    private static void unreadableAfterSeek(EngineRig.Sample sample) {
-        failsOnce("播放中跳转", sample, rig -> { }, rig -> rig.engine.seek(1500));
-        failsOnce("暂停中连续跳转", sample, rig -> {
+    private static void unreadableAfterSeek(EngineRig.KnownTrack track) {
+        failsOnce("播放中跳转", track, rig -> { }, rig -> rig.engine.seek(1500));
+        failsOnce("暂停中连续跳转", track, rig -> {
             rig.engine.pause();
             rig.engine.seek(1500);
             rig.engine.seek(1000);
         }, EngineRig::play);
-        failsOnce("回零", sample, rig -> rig.engine.rewind(), EngineRig::play);
+        failsOnce("回零", track, rig -> rig.engine.rewind(), EngineRig::play);
     }
 
     /**
@@ -99,8 +99,8 @@ public class StreamingEngineSeekTest {
      * @param silent 不会让播放循环去读盘、因此什么也不该上报的操作
      * @param reads 让播放循环去读盘的操作
      */
-    private static void failsOnce(String what, EngineRig.Sample sample, EngineRig.Scenario silent, EngineRig.Scenario reads) {
-        EngineRig.run("文件读不了，" + what, sample, rig -> {
+    private static void failsOnce(String what, EngineRig.KnownTrack track, EngineRig.Scenario silent, EngineRig.Scenario reads) {
+        EngineRig.run("文件读不了，" + what, track, rig -> {
             playFor(rig, 1000);
             rig.source.close();     // 从此读不了：再读这个文件，系统报错
             silent.run(rig);
