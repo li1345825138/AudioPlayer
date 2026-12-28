@@ -512,7 +512,6 @@ public class Mp3FrameSourceTest {
 
     // ================= 诊断日志 =================
 
-    /** 诊断日志只能在启动时打开，还会写到工作目录，所以另起一个 JVM，在临时目录里跑 */
     private static void failuresLogged() throws Exception {
         Expect.section("诊断日志");
         byte[][] song = melody(30, 44100, 2, 128);
@@ -520,18 +519,8 @@ public class Mp3FrameSourceTest {
         song[12][9] = (byte) 0x80;
         song[20] = SilentMp3.mp3Frame(44100, 1, 128);      // 声道数不一致
         File file = TempFiles.write(".mp3", song);
-        Path directory = Files.createTempDirectory("mp3source");
         try {
-            StringBuilder classpath = new StringBuilder();
-            for (String entry : System.getProperty("java.class.path").split(File.pathSeparator)) {
-                classpath.append(new File(entry).getAbsolutePath()).append(File.pathSeparator);
-            }
-            Process process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                    "-Daudioplayer.diag=true", "-Dstderr.encoding=UTF-8", "-cp", classpath.toString(),
-                    Mp3FrameSourceTest.class.getName(), file.getAbsolutePath())
-                    .directory(directory.toFile()).redirectErrorStream(true).start();
-            String log = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            Expect.equal(process.waitFor(), 0, "子进程正常结束，输出：" + log);
+            String log = DiagnosticJvm.run(Mp3FrameSourceTest.class, file.getAbsolutePath());
             String[] lines = log.lines().filter(line -> line.contains("坏的 MP3 帧")).toArray(String[]::new);
             Expect.equal(lines.length, 2, "每个坏的 MP3 帧一行，预热途中解不出来的不算，输出：" + log);
             if (lines.length == 2) {
@@ -541,8 +530,6 @@ public class Mp3FrameSourceTest {
             }
         } finally {
             TempFiles.delete(file);
-            Files.deleteIfExists(directory.resolve("audioplayer-diag.log"));
-            Files.deleteIfExists(directory);
         }
     }
 
