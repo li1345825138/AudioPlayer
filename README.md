@@ -32,7 +32,7 @@ ___
 Known limitations of MP3 tracks:
 
 * **Repeat is not gapless.** There are a few tens of milliseconds of silence at the loop point, and the total time is longer than the real music by the same amount. Encoders add this padding at the start and the end of the file, and the player doesn't trim it.
-* **Damaged MP3 frames.** Playback goes on past them and the progress bar stays accurate. A damaged frame is normally replaced by a very short silence, but when only its main data is damaged the decoder can't tell, and you hear a short burst of noise instead.
+* **Damaged MP3 frames.** Playback goes on past them and the progress bar stays accurate. A damaged MP3 frame is normally replaced by a very short silence, but when only its main data is damaged the decoder can't tell, and you hear a short burst of noise instead.
 
 ## Build & Run
 ___

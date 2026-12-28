@@ -93,15 +93,10 @@ public final class WavFrameSource implements FrameSource {
     /** {@inheritDoc} 不足一帧的尾部残余按末尾处理。 */
     @Override
     public int read(byte[] buffer, int offset, int length) throws IOException {
-        int frameSize = format.getFrameSize();
-        if (length % frameSize != 0) {
-            throw new IllegalArgumentException("读取长度必须是帧大小 " + frameSize + " 的整数倍");
-        }
-        if (length < frameSize) {
-            throw new IllegalArgumentException("读取长度 " + length + " 容不下一帧 " + frameSize);
-        }
+        requireWholeFrames(length);
         if (position >= frames) return -1;
 
+        int frameSize = format.getFrameSize();
         // 别越过 data 末尾：文件被外部截短或声明超长时，按实际帧数收口
         long remainFrames = frames - position;
         int maxFrames = (int) Math.min(remainFrames, length / frameSize);

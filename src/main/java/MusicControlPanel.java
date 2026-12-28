@@ -51,7 +51,7 @@ public class MusicControlPanel extends JPanel {
     private static final String PLACEHOLDER = "<== Select Music From Left Side First";
 
     /**
-     * 生产侧的接缝绑定：装载是流式的（只读文件头或 MP3 的帧头，再开一条输出线），
+     * 生产侧的接缝绑定：装载是流式的（只读文件头或 MP3 帧头，再开一条输出线），
      * 仍由播放会话放到命令线程上，免得任何一次打开设备卡住界面。
      * 换成别的引擎只改这一处。
      */
@@ -475,8 +475,8 @@ public class MusicControlPanel extends JPanel {
         }
     }
 
-    private void warnPlaybackFailed(String track, String reason) {
-        JOptionPane.showMessageDialog(this, "Cannot play \"" + track + "\"\n" + reason,
+    private void warnPlaybackFailed(String trackName, String reason) {
+        JOptionPane.showMessageDialog(this, "Cannot play \"" + trackName + "\"\n" + reason,
                 "Warning", JOptionPane.WARNING_MESSAGE);
     }
 

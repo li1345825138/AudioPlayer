@@ -5,6 +5,7 @@ import javax.sound.sampled.SourceDataLine;
 import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 
 /**
  * 流式实现的音频引擎，接缝的生产侧适配器。
@@ -58,6 +59,14 @@ public final class StreamingEngine implements AudioEngine {
     // 输出音频线
     private final SourceDataLine line;
 
+    /**
+     * 读缓冲。position 与 limit 之间是已经从帧源读出、还没写进音频线的那一段。
+     * 暂停会打断写到一半的 write，而帧源的读取位置已经越过这一块；播放线程随后退出，所以没写完的
+     * 要留在这里，由继续时新起的那一根先补上。跳转、回零与关闭丢弃它。
+     * 内容只由播放线程读写（同一时刻最多一根），position 与 limit 只在 lock 之后动。
+     */
+    private final ByteBuffer unwritten;
+
     // 播放循环线程；每轮播放起一根，退出后留着引用供判活
     private Thread player;
 
@@ -71,13 +80,14 @@ public final class StreamingEngine implements AudioEngine {
         this.source = source;
         this.line = line;
         this.listener = listener;
+        this.unwritten = ByteBuffer.allocate(bufferBytes(source.format())).limit(0);
     }
 
     /**
-     * 打开曲目并准备好音频线。只解析头部、不解码：WAV 只读几十字节；MP3 要把整个文件的帧头扫一遍，
+     * 打开曲目并准备好音频线。只解析头部、不解码：WAV 只读几十字节；MP3 要把整个文件的 MP3 帧头扫一遍，
      * 耗时与文件大小成正比，几 MB 的文件仍以毫秒计。
      * @param trackPath 曲目文件路径
-     * @param listener 引擎侧事件（自己播完 / 出错停下）的去处
+     * @param listener 引擎侧事件（自己播完 / 播到中途失败）的去处
      * @return 已经装载好的引擎
      * @throws IOException 装载失败，异常信息是写给用户看的原因
      */
@@ -140,7 +150,7 @@ public final class StreamingEngine implements AudioEngine {
             halted = true;
             playing = false;
         }
-        // stop() 让阻塞中的 write / drain 立即返回，播放循环下一轮看到 halted 就退出
+        // stop() 让阻塞中的 write / drain 立即返回，播放循环下一轮看到 halted 就退出，没写完的留给下一次 play()
         this.line.stop();
         awaitPlayerExit();
     }
@@ -257,19 +267,23 @@ public final class StreamingEngine implements AudioEngine {
      * 所以暂停/跳转/关流随时能接管；缓冲只有一秒音频，最长等这一秒。
      */
     private void pump() {
-        byte[] buffer = new byte[bufferBytes(source.format())];
         while (true) {
-            int read = -1;
+            int from;
+            int length;
             IOException broken = null;
             synchronized (lock) {
                 if (!canSound()) return;
                 try {
-                    read = source.read(buffer, 0, buffer.length);
-                    // 总帧数为 0 的曲目没有内容可循环，回跳只会原地空转：开着 Repeat 也算自己播完
-                    if (read < 0 && repeat && source.frameCount() > 0) {
-                        // 一轮播完：回跳第 0 帧，进度靠取余自然回零
-                        source.seekFrame(0);
-                        continue;
+                    // 上一块写完了才读新的：被暂停打断的那一块先补上，一帧不丢
+                    if (!unwritten.hasRemaining()) {
+                        int read = source.read(unwritten.array(), 0, unwritten.capacity());
+                        // 总帧数为 0 的曲目没有内容可循环，回跳只会原地空转：开着 Repeat 也算自己播完
+                        if (read < 0 && repeat && source.frameCount() > 0) {
+                            // 一轮播完：回跳第 0 帧，进度靠取余自然回零
+                            source.seekFrame(0);
+                            continue;
+                        }
+                        unwritten.clear().limit(Math.max(read, 0));
                     }
                 } catch (IOException e) {
                     // 读盘坏了就没有声音可出：收成停止，出了锁再报给会话，别让它被当成播完
@@ -277,20 +291,31 @@ public final class StreamingEngine implements AudioEngine {
                     fail(e);
                     broken = e;
                 }
+                from = unwritten.position();
+                length = unwritten.remaining();
             }
             if (broken != null) {
                 listener.failed(broken);
                 return;
             }
-            if (read < 0) {
+            if (length == 0) {
+                // 没有剩下的，也读不出新的：到末尾了
                 finishNaturally();
                 return;
             }
+            int written;
             try {
-                this.line.write(buffer, 0, read);
+                // 写到一半被停线打断时提前返回，返回值才是真正写进去的字节数
+                written = this.line.write(unwritten.array(), from, length);
             } catch (IllegalStateException e) {
                 // 线被关掉了，没有声音可出，也不必再报状态
                 return;
+            }
+            synchronized (lock) {
+                // 没人打断却一点也写不进去，是音频线自己坏了：丢掉这一块往下走，留着会在原地空转
+                if (written <= 0 && canSound()) written = length;
+                // 等不及这根线程退出就跳转的话，这一段已经被丢弃（limit 为 0），不能再往前推
+                unwritten.position(Math.min(from + written, unwritten.limit()));
             }
         }
     }
@@ -316,13 +341,16 @@ public final class StreamingEngine implements AudioEngine {
         return !halted && playing;
     }
 
-    /** 让播放循环退出并丢掉线上没播的音频。跳转与回零都要先把这一步做完再动帧源 */
+    /** 让播放循环退出，并丢掉线上没播的与手上没写完的音频。跳转与回零都要先把这一步做完再动帧源 */
     private void stopPlayer() {
         // 先停线把阻塞中的 write 叫醒，等写者真的退出，再 flush——
         // 反过来会把正要写入的那一小块留在缓冲里
         this.line.stop();
         awaitPlayerExit();
         this.line.flush();
+        synchronized (lock) {
+            unwritten.limit(0);
+        }
     }
 
     private void awaitPlayerExit() {

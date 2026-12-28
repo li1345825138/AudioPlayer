@@ -92,7 +92,7 @@ final class FakeEngine implements AudioEngine {
         listener.finished();
     }
 
-    /** 伪造一次"播到中途出错停下"，这句话就是失败原因 */
+    /** 伪造一次"播到中途失败"，这句话就是失败原因 */
     void breakDown(String reason) {
         // 与生产适配器同一条契约：报出来的时候，这条引擎已经不可用
         usable = false;

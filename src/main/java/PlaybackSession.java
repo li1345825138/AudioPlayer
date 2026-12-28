@@ -242,7 +242,7 @@ public final class PlaybackSession {
             if (!superseded) {
                 engine = created;
                 engineTrack = trackPath;
-                events.source = created;
+                events.ownEngine = created;
             }
         }
         if (superseded) {
@@ -287,7 +287,7 @@ public final class PlaybackSession {
         private final String trackPath;
 
         /** 装载完成、留在手上之后才填。由 lock 守护 */
-        private AudioEngine source;
+        private AudioEngine ownEngine;
 
         EngineEvents(String trackPath) {
             this.trackPath = trackPath;
@@ -319,7 +319,7 @@ public final class PlaybackSession {
 
         /** 报事的这条引擎是否还是手上那一条。调用方需持有 lock */
         private boolean isCurrentEngine() {
-            return source != null && source == engine;
+            return ownEngine != null && ownEngine == engine;
         }
     }
 
@@ -330,9 +330,9 @@ public final class PlaybackSession {
     }
 
     /**
-     * 这次播放没能跑起来（装载失败、引擎不可用、出声失败）：回到停止，并把原因报出去。
-     * 手上那一条（如果有）已经不可用，当场放掉，下次播放重新装载。
-     * 已被停止或切歌取代的启动什么都不做：收尾早已由取代它的那个动作做过，用户也不关心它了。
+     * 播放失败的收尾，四种情况都走这里（装载失败、引擎装载后不可用、出声失败、播到中途失败）：
+     * 回到停止，并把原因报出去。手上那一条（如果有）已经不可用，当场放掉，下次播放重新装载。
+     * 已被停止或切歌取代的那一次什么都不做：收尾早已由取代它的那个动作做过，用户也不关心它了。
      */
     private void abandon(Object ticket, String trackPath, String reason) {
         AudioEngine broken;
