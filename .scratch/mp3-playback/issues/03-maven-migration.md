@@ -8,7 +8,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 一条 Maven 命令依次完成编译、运行全部断言套件、打包
 - [x] 使用本机已安装的 Maven，不引入 Maven Wrapper

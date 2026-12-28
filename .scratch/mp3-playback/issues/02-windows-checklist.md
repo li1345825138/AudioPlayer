@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 清单覆盖曲库：`.mp3` 与大写扩展名的文件出现在曲库；WAV 与 MP3 混排；重名的两条带扩展名且各播各的文件
 - [x] 清单覆盖基本播放：MP3 曲目立即开播、暂停后原位继续、停止后归零、播完后停止且不自动切歌、空格键可用

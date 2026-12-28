@@ -8,7 +8,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 曲库列出 `.wav` 与 `.mp3` 两种扩展名的文件，两者都不区分大小写
 - [x] 曲库的排列顺序与现在一致，两种格式混排

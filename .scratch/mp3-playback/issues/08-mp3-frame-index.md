@@ -10,7 +10,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 对合成的固定码率文件，总帧数等于 MP3 帧数乘以每个 MP3 帧的帧数（MPEG-1 为 1152，MPEG-2 / 2.5 为 576），总时长由此算出
 - [x] 对合成的可变码率文件（各 MP3 帧码率不同），总帧数、总时长与每个 MP3 帧的位置同样正确

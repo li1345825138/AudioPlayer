@@ -10,7 +10,7 @@
 
 **Blocked by:** 07, 08, 10
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 有一个实现帧源接口的 MP3 帧源；引擎遇到 `.mp3`（不区分大小写）时使用它
 - [x] 音频格式为 16 位有符号小端、声道交错的 PCM，采样率与声道数随文件

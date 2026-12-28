@@ -6,7 +6,7 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] README 里的构建与运行说明改为 Maven 的做法，包括如何跳过断言、产物在哪里、运行需要什么版本的 JRE
 - [x] 重新生成预览图的步骤改为迁移后可用的命令，并实际照着执行一遍确认可行

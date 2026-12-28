@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 在 JDK 25 上用该库把 `songs/` 里那首 MP3 从头解到尾，不抛异常，解出的 PCM 不是静音；记录 MP3 帧数、每个 MP3 帧解出的帧数、采样率、声道数
 - [x] 记录逐个 MP3 帧解码、以及"只跳过不解码"两种用法的确切类名与方法名

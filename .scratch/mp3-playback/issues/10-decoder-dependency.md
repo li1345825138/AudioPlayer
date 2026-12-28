@@ -6,7 +6,7 @@
 
 **Blocked by:** 01, 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 构建描述文件声明这一个运行时依赖，并加入 JitPack 仓库地址；没有引入其它运行时依赖
 - [x] 依赖被下载到项目内的本地仓库，用户目录的全局缓存里没有因此新增内容
