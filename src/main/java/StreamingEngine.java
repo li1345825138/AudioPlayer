@@ -78,8 +78,9 @@ public final class StreamingEngine implements AudioEngine {
     /**
      * 音频线的帧计数与曲目帧号之间的偏移。
      * 线的位置是"打开以来的累计量"，跳转与回零之后要重新对齐，否则进度不归零。
+     * 只在 lock 之后写；进度读数不加锁地读它，播放循环读盘时一直占着 lock，不能让界面跟着等。
      */
-    private long lineFrameOffset;
+    private volatile long lineFrameOffset;
 
     private StreamingEngine(FrameSource source, SourceDataLine line, AudioEngine.Listener listener) {
         this.source = source;
@@ -178,11 +179,7 @@ public final class StreamingEngine implements AudioEngine {
         }
         stopPlayer();
         synchronized (lock) {
-            try {
-                source.seekFrame(0);
-            } catch (IOException e) {
-                Diag.log("回零失败", e);
-            }
+            source.seekFrame(0);
             // 线上的累计位置不回退，靠偏移把它重新对齐到第 0 帧
             lineFrameOffset = line.getLongFramePosition();
             halted = false;
@@ -201,11 +198,7 @@ public final class StreamingEngine implements AudioEngine {
         }
         stopPlayer();
         synchronized (lock) {
-            try {
-                source.seekFrame(targetFrame);
-            } catch (IOException e) {
-                Diag.log("跳转失败 position=" + positionMs, e);
-            }
+            source.seekFrame(targetFrame);
             // 缓冲里已写入的旧位置音频必须丢掉，否则跳转后还会响最多一秒的旧内容
             lineFrameOffset = line.getLongFramePosition() - targetFrame;
             halted = false;
@@ -224,10 +217,7 @@ public final class StreamingEngine implements AudioEngine {
 
     @Override
     public Progress progress() {
-        long offset;
-        synchronized (lock) {
-            offset = this.lineFrameOffset;
-        }
+        long offset = this.lineFrameOffset;
         long totalMs = source.durationMs();
         if (closed) return new Progress(0, totalMs);
         long linePosition;

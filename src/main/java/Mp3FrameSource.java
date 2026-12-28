@@ -78,7 +78,6 @@ public final class Mp3FrameSource implements FrameSource {
         return position;
     }
 
-    /** {@inheritDoc} 只记下位置，到下次读取才起解，读盘失败也在那时才抛出。 */
     @Override
     public void seekFrame(long frame) {
         position = Math.clamp(frame, 0, frameCount());

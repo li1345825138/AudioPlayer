@@ -6,7 +6,7 @@ import java.io.RandomAccessFile;
 /**
  * WAV 帧源，{@link FrameSource} 的实现。
  * 解析 WAV（RIFF）头并按"帧"为单位读取线性 PCM 数据：整首音频不进内存，
- * 读取是顺序推进的光标，seek 直接换算成文件字节偏移跳转。
+ * 手上只有一个以帧计的读取位置，每次读取按它换算成文件字节偏移再定位。
  *
  * 刻意不依赖 AudioSystem：它的 getAudioInputStream 会把部分工作预做，
  * 且不同实现的 mark/reset 行为差异会拖累流式语义；头只有几十字节，自己读最可控。
@@ -30,13 +30,11 @@ public final class WavFrameSource implements FrameSource {
     /** 当前读取位置，单位：帧（相对 data 块起点） */
     private long position;
 
-    private WavFrameSource(RandomAccessFile file, AudioFormat format, long dataOffset, long frames) throws IOException {
+    private WavFrameSource(RandomAccessFile file, AudioFormat format, long dataOffset, long frames) {
         this.file = file;
         this.format = format;
         this.dataOffset = dataOffset;
         this.frames = frames;
-        // 头解析把文件指针走到了末尾，读取要从 data 起点开始
-        file.seek(dataOffset);
     }
 
     /**
@@ -75,14 +73,11 @@ public final class WavFrameSource implements FrameSource {
     }
 
     @Override
-    public void seekFrame(long frame) throws IOException {
-        if (frame < 0) frame = 0;
-        if (frame > frames) frame = frames;
-        this.position = frame;
-        file.seek(dataOffset + frame * format.getFrameSize());
+    public void seekFrame(long frame) {
+        position = Math.clamp(frame, 0, frames);
     }
 
-    /** {@inheritDoc} 不足一帧的尾部残余按末尾处理。 */
+    /** {@inheritDoc} 不足一帧的尾部残余按末尾处理。读盘失败时读取位置不动。 */
     @Override
     public int read(byte[] buffer, int offset, int length) throws IOException {
         requireWholeFrames(length);
@@ -94,6 +89,8 @@ public final class WavFrameSource implements FrameSource {
         int maxFrames = (int) Math.min(remainFrames, length / frameSize);
         int requested = maxFrames * frameSize;
 
+        // 文件自己的指针不可信：刚打开时停在头解析结束的地方，跳转又只记下了 position
+        file.seek(dataOffset + position * frameSize);
         int total = 0;
         while (total < requested) {
             int read = file.read(buffer, offset + total, requested - total);
