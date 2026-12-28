@@ -314,7 +314,7 @@ public class PlaybackLoopFailureTest {
             scene.line.release();
             Expect.isTrue(scene.events.awaitNext(), "本轮播完上报事件");
         }
-        Expect.isTrue(Arrays.equals(scene.line.written(), SilentMp3.concat(once, once, once)), "写出的恰好是三遍");
+        Expect.isTrue(Arrays.equals(scene.line.written(), Bytes.concat(once, once, once)), "写出的恰好是三遍");
         scene.expectOnlyFinished();
     }
 

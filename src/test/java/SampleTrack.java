@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 
 /**
  * 引擎断言用的合成曲目：写成临时文件，进程退出时删除。
@@ -27,14 +26,14 @@ final class SampleTrack {
                 .putInt(rate).putInt(rate * frameSize).putShort((short) frameSize).putShort((short) 16);
         wav.put(ascii("data")).putInt(frames * frameSize);
         for (int frame = 0; frame < frames; frame++) wav.putInt(frame);
-        return write(".wav", wav.array());
+        return TempFiles.write(".wav", wav.array());
     }
 
     /** 44100Hz 双声道 128kbps 的有声 MP3，每个 MP3 帧解出 1152 帧。左右声道的音量按不同的周期变，各 MP3 帧互不相同 */
     static File mp3(int mp3Frames) throws IOException {
         byte[][] parts = new byte[mp3Frames][];
         for (int i = 0; i < mp3Frames; i++) parts[i] = audibleMp3Frame(160 + i % 37, 163 + i % 31);
-        return write(".mp3", SilentMp3.concat(parts));
+        return TempFiles.write(".mp3", parts);
     }
 
     /** 不经过引擎，直接从帧源把整首顺序读出来 */
@@ -72,12 +71,5 @@ final class SampleTrack {
 
     private static byte[] ascii(String text) {
         return text.getBytes(StandardCharsets.US_ASCII);
-    }
-
-    private static File write(String suffix, byte[] content) throws IOException {
-        File file = File.createTempFile("sampletrack", suffix);
-        file.deleteOnExit();
-        Files.write(file.toPath(), content);
-        return file;
     }
 }

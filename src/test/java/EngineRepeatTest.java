@@ -84,10 +84,10 @@ public class EngineRepeatTest {
         Expect.equal(rig.positionMs(), 100L, "跳转后又过一轮的进度");
         // 恰好领先一个缓冲：音频线里若还留着跳转之前的内容，就写不进这么多
         EngineRig.expectSame(rig.line.writtenSinceFlush(),
-                SilentMp3.concat(sample.from(target), sample.between(0, sample.frame(1100))), "跳转之后写出的内容");
+                Bytes.concat(sample.from(target), sample.between(0, sample.frame(1100))), "跳转之后写出的内容");
         rig.engine.setRepeat(false);
         rig.playOut();
-        EngineRig.expectSame(rig.line.writtenSinceFlush(), SilentMp3.concat(sample.from(target), sample.pcm()),
+        EngineRig.expectSame(rig.line.writtenSinceFlush(), Bytes.concat(sample.from(target), sample.pcm()),
                 "从目标位置写到末尾，再整整一遍");
         rig.closeAndExpect(1, 0);
     }

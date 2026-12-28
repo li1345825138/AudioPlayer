@@ -3,10 +3,9 @@ import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 
 /**
  * 帧源接口自身的行为测试：按扩展名选择帧源，以及各帧源共用的帧与毫秒换算。
@@ -41,7 +40,7 @@ public class FrameSourceTest {
         } catch (UserFacingException e) {
             Expect.equal(e.getMessage(), "Unsupported audio file type: " + fileName, fileName + " 的拒绝原因");
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
@@ -60,7 +59,7 @@ public class FrameSourceTest {
         } catch (IOException e) {
             Expect.equal(e.getMessage(), null, fileName + " 应能打开");
         } finally {
-            cleanup(file);
+            TempFiles.delete(file);
         }
     }
 
@@ -107,20 +106,13 @@ public class FrameSourceTest {
         }
     }
 
-    // ================= 文件辅助 =================
-
-    /** 在独立的临时目录里写一个 100 帧的 WAV，文件名由用例指定 */
+    /** 一个 100 帧的 WAV，文件名由用例指定。内容由 JDK 生成，不用自己拼的 */
     private static File writeWav(String fileName) throws IOException {
         AudioFormat format = new AudioFormat(8000f, 16, 1, true, false);
-        Path file = Files.createTempDirectory("framesource").resolve(fileName);
+        ByteArrayOutputStream wav = new ByteArrayOutputStream();
         try (AudioInputStream silence = new AudioInputStream(new ByteArrayInputStream(new byte[200]), format, 100)) {
-            AudioSystem.write(silence, AudioFileFormat.Type.WAVE, file.toFile());
+            AudioSystem.write(silence, AudioFileFormat.Type.WAVE, wav);
         }
-        return file.toFile();
-    }
-
-    private static void cleanup(File file) throws IOException {
-        Files.deleteIfExists(file.toPath());
-        Files.deleteIfExists(file.toPath().getParent());
+        return TempFiles.writeNamed(fileName, wav.toByteArray());
     }
 }

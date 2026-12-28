@@ -5,7 +5,7 @@ import java.util.Arrays;
  * 拼出来的静音 MP3 帧是合法的 Layer III 码流：MP3 帧头之后边信息与主数据全零，
  * 不借用比特储备，每个颗粒的频谱数据长度为 0，真正的解码库会把它解成数量正确的全零帧。
  *
- * 方法各自返回一段字节，用 {@link #concat} 按文件里的先后拼起来就是一个 MP3 文件。
+ * 方法各自返回一段字节，用 {@link Bytes#concat} 按文件里的先后拼起来就是一个 MP3 文件。
  *
  * @author li1345825138
  * @date 12/27/2026
@@ -48,7 +48,7 @@ public final class SilentMp3 {
     public static byte[] mp3Frames(int count, int rate, int channels, int kbps) {
         byte[][] parts = new byte[count][];
         Arrays.fill(parts, mp3Frame(rate, channels, kbps));
-        return concat(parts);
+        return Bytes.concat(parts);
     }
 
     /**
@@ -105,7 +105,7 @@ public final class SilentMp3 {
         int n = body.length;
         byte[] head = {'I', 'D', '3', 4, 0, 0,
                 (byte) (n >>> 21 & 0x7F), (byte) (n >>> 14 & 0x7F), (byte) (n >>> 7 & 0x7F), (byte) (n & 0x7F)};
-        return concat(head, body);
+        return Bytes.concat(head, body);
     }
 
     /** ID3v1 标签：文件最后 128 字节，以 "TAG" 开头 */
@@ -115,18 +115,6 @@ public final class SilentMp3 {
         tag[1] = 'A';
         tag[2] = 'G';
         return tag;
-    }
-
-    public static byte[] concat(byte[]... parts) {
-        int total = 0;
-        for (byte[] part : parts) total += part.length;
-        byte[] out = new byte[total];
-        int position = 0;
-        for (byte[] part : parts) {
-            System.arraycopy(part, 0, out, position, part.length);
-            position += part.length;
-        }
-        return out;
     }
 
     private static int bitrateIndex(int[] table, int kbps) {

@@ -1,7 +1,6 @@
 import javax.sound.sampled.AudioFormat;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.Arrays;
 
 /**
@@ -90,12 +89,12 @@ public class Mp3FrameIndexTest {
     private static void variableBitrate() throws IOException {
         Expect.section("可变码率");
         // 44.1kHz 下四种 MP3 帧各长 104 / 417 / 418（带填充）/ 1044 字节，解出的帧数都是 1152
-        byte[] group = SilentMp3.concat(
+        byte[] group = Bytes.concat(
                 SilentMp3.mp3Frame(44100, 2, 32),
                 SilentMp3.mp3Frame(44100, 2, 128),
                 SilentMp3.paddedMp3Frame(44100, 2, 128),
                 SilentMp3.mp3Frame(44100, 2, 320));
-        byte[] content = SilentMp3.concat(group, group, group);
+        byte[] content = Bytes.concat(group, group, group);
         Mp3FrameIndex index = scan(content);
 
         Expect.equal(index.mp3FrameCount(), 12, "MP3 帧数");
@@ -111,7 +110,7 @@ public class Mp3FrameIndexTest {
 
     private static void locateFrame() throws IOException {
         Expect.section("帧落在哪个 MP3 帧里");
-        Mp3FrameIndex index = scan(SilentMp3.concat(
+        Mp3FrameIndex index = scan(Bytes.concat(
                 SilentMp3.mp3Frame(44100, 2, 32),
                 SilentMp3.mp3Frame(44100, 2, 128),
                 SilentMp3.mp3Frame(44100, 2, 320)));
@@ -141,35 +140,35 @@ public class Mp3FrameIndexTest {
         // 标签体里放几个完整的 MP3 帧：标签必须按它声明的长度整个跳过，不能在里面找 MP3 帧头。
         // 1920 字节超过 127，长度字段得用到两个 7 位字节
         byte[] tag = SilentMp3.id3v2(SilentMp3.mp3Frames(5, 48000, 2, 128));
-        Mp3FrameIndex index = scan(SilentMp3.concat(tag, audio));
+        Mp3FrameIndex index = scan(Bytes.concat(tag, audio));
         Expect.equal(index.mp3FrameCount(), 10, "标签里的内容不计入");
         Expect.equal(index.offsetOf(0), 1930L, "第一个 MP3 帧紧跟在标签之后");
         Expect.equal(index.frameCount(), 11_520L, "总帧数不受标签影响");
 
         // 标志位 0x10 表示标签体之后还有 10 字节的标签尾，内容是标签头的副本，不算在声明的长度里
-        byte[] withFooter = SilentMp3.concat(tag, "3DI".getBytes(), Arrays.copyOfRange(tag, 3, 10));
+        byte[] withFooter = Bytes.concat(tag, "3DI".getBytes(), Arrays.copyOfRange(tag, 3, 10));
         withFooter[5] = withFooter[1935] = 0x10;
-        index = scan(SilentMp3.concat(withFooter, audio));
+        index = scan(Bytes.concat(withFooter, audio));
         Expect.equal(index.offsetOf(0), 1940L, "带标签尾的标签整个跳过");
         Expect.equal(index.mp3FrameCount(), 10, "带标签尾时 MP3 帧数不变");
 
-        index = scan(SilentMp3.concat(tag, tag, audio));
+        index = scan(Bytes.concat(tag, tag, audio));
         Expect.equal(index.offsetOf(0), 3860L, "连着两个标签都跳过");
     }
 
     private static void trailingId3v1() throws IOException {
         Expect.section("尾部的 ID3v1");
-        byte[] content = SilentMp3.concat(SilentMp3.mp3Frames(10, 48000, 2, 128), SilentMp3.id3v1());
+        byte[] content = Bytes.concat(SilentMp3.mp3Frames(10, 48000, 2, 128), SilentMp3.id3v1());
         Mp3FrameIndex index = scan(content);
         Expect.equal(index.mp3FrameCount(), 10, "标签不计入");
         Expect.equal(durationMs(content), 240L, "总时长不受标签影响");
 
-        index = scan(SilentMp3.concat(SilentMp3.mp3Frame(48000, 2, 128), SilentMp3.id3v1()));
+        index = scan(Bytes.concat(SilentMp3.mp3Frame(48000, 2, 128), SilentMp3.id3v1()));
         Expect.equal(index.mp3FrameCount(), 1, "只有一个 MP3 帧加标签");
 
         // 不认识的尾部数据：靠"后面没有一致的 MP3 帧头"排除，不需要逐种标签去认
-        byte[] other = SilentMp3.concat("APETAGEX".getBytes(), SilentMp3.layer1Frame(), new byte[3000]);
-        index = scan(SilentMp3.concat(SilentMp3.mp3Frames(10, 48000, 2, 128), other));
+        byte[] other = Bytes.concat("APETAGEX".getBytes(), SilentMp3.layer1Frame(), new byte[3000]);
+        index = scan(Bytes.concat(SilentMp3.mp3Frames(10, 48000, 2, 128), other));
         Expect.equal(index.mp3FrameCount(), 10, "其它尾部数据也不计入");
     }
 
@@ -185,18 +184,18 @@ public class Mp3FrameIndexTest {
         Expect.equal(index.offsetOf(8), 3456L, "直到最后一个 MP3 帧");
 
         byte[] five = SilentMp3.mp3Frames(5, 48000, 2, 128);
-        index = scan(SilentMp3.concat(five, new byte[1000], five));
+        index = scan(Bytes.concat(five, new byte[1000], five));
         Expect.equal(index.mp3FrameCount(), 10, "夹在中间的垃圾数据不影响前后的 MP3 帧");
         Expect.equal(index.offsetOf(5), 2920L, "垃圾数据之后的第一个 MP3 帧");
 
-        index = scan(SilentMp3.concat(new byte[77], five));
+        index = scan(Bytes.concat(new byte[77], five));
         Expect.equal(index.offsetOf(0), 77L, "开头有垃圾数据时找到第一个 MP3 帧");
 
         // 坏处之后只剩最后一个 MP3 帧：后面没有 MP3 帧头可以印证，但它恰好在音频区末尾结束
         byte[] nearEnd = SilentMp3.mp3Frames(10, 48000, 2, 128);
         Arrays.fill(nearEnd, 8 * 384, 8 * 384 + 4, (byte) 0);
         Expect.equal(scan(nearEnd).mp3FrameCount(), 9, "坏处之后的最后一个 MP3 帧仍被收进索引");
-        Expect.equal(scan(SilentMp3.concat(nearEnd, SilentMp3.id3v1())).mp3FrameCount(), 9,
+        Expect.equal(scan(Bytes.concat(nearEnd, SilentMp3.id3v1())).mp3FrameCount(), 9,
                 "后面还有 ID3v1 标签时也一样");
 
         byte[] zeroRate = SilentMp3.mp3Frames(10, 48000, 2, 128);
@@ -229,7 +228,7 @@ public class Mp3FrameIndexTest {
         byte[] audio = SilentMp3.mp3Frames(10, 22050, 1, 64);
         for (byte[] header : new byte[][]{fake, SilentMp3.layer1Frame(), SilentMp3.layer2Frame(),
                 SilentMp3.freeFormatMp3Frame(4)}) {
-            index = scan(SilentMp3.concat(Arrays.copyOf(header, 4), new byte[60], audio));
+            index = scan(Bytes.concat(Arrays.copyOf(header, 4), new byte[60], audio));
             Expect.equal(index.format().getSampleRate(), 22050f, "格式取自真正的第一个 MP3 帧");
             Expect.equal(index.offsetOf(0), 64L, "跳过开头的假的 MP3 帧头");
             Expect.equal(index.mp3FrameCount(), 10, "开头的假的 MP3 帧头不计入");
@@ -240,7 +239,7 @@ public class Mp3FrameIndexTest {
         Expect.section("中途格式变化");
         byte[] five = SilentMp3.mp3Frames(5, 44100, 2, 128);
         // 与第一个 MP3 帧格式不一致的也收进索引，由帧源当成坏的 MP3 帧处理，总帧数才不会前后错位
-        Mp3FrameIndex index = scan(SilentMp3.concat(five, SilentMp3.mp3Frame(48000, 2, 128), five));
+        Mp3FrameIndex index = scan(Bytes.concat(five, SilentMp3.mp3Frame(48000, 2, 128), five));
         Expect.equal(index.mp3FrameCount(), 11, "夹着一个采样率不同的 MP3 帧");
         Expect.equal(index.offsetOf(5), 2085L, "它的位置");
         Expect.equal(index.lengthOf(5), 384, "它的长度按自己的 MP3 帧头算");
@@ -249,7 +248,7 @@ public class Mp3FrameIndexTest {
             Expect.equal(index.matchesFormat(i), i != 5, "第 " + i + " 个 MP3 帧与曲目格式是否一致");
         }
 
-        index = scan(SilentMp3.concat(five, SilentMp3.mp3Frames(5, 44100, 1, 128)));
+        index = scan(Bytes.concat(five, SilentMp3.mp3Frames(5, 44100, 1, 128)));
         Expect.equal(index.mp3FrameCount(), 10, "后半段变成单声道");
         Expect.equal(index.format().getChannels(), 2, "声道数仍取自第一个 MP3 帧");
         Expect.isTrue(index.matchesFormat(4), "变之前与曲目格式一致");
@@ -257,7 +256,7 @@ public class Mp3FrameIndexTest {
         Expect.equal(index.frameCount(), 11_520L, "总帧数仍是 MP3 帧数 × 1152");
 
         byte[] layer2 = SilentMp3.layer2Frame();
-        index = scan(SilentMp3.concat(five, layer2, layer2, layer2, five));
+        index = scan(Bytes.concat(five, layer2, layer2, layer2, five));
         Expect.equal(index.mp3FrameCount(), 10, "中途出现的 Layer II 帧不是 MP3 帧，不计入");
         Expect.equal(index.offsetOf(5), 3336L, "Layer II 帧之后接上下一个 MP3 帧");
     }
@@ -276,7 +275,7 @@ public class Mp3FrameIndexTest {
             };
             String[] names = {"Xing", "Info", "VBRI"};
             for (int i = 0; i < heads.length; i++) {
-                Mp3FrameIndex index = scan(SilentMp3.concat(heads[i], audio));
+                Mp3FrameIndex index = scan(Bytes.concat(heads[i], audio));
                 Expect.equal(index.mp3FrameCount(), 10, what + names[i] + " 标记的 MP3 帧不计入索引");
                 Expect.equal(index.offsetOf(0), (long) f[3], what + names[i] + " 之后才是第一个音频 MP3 帧");
                 Expect.equal(index.frameCount(), 10L * (f[0] == 48000 ? 1152 : 576),
@@ -286,17 +285,17 @@ public class Mp3FrameIndexTest {
 
         byte[] info = SilentMp3.xingMp3Frame("Info", 48000, 2, 64);
         byte[] audio = SilentMp3.mp3Frames(10, 48000, 2, 128);
-        Mp3FrameIndex index = scan(SilentMp3.concat(SilentMp3.id3v2(new byte[300]), info, audio, SilentMp3.id3v1()));
+        Mp3FrameIndex index = scan(Bytes.concat(SilentMp3.id3v2(new byte[300]), info, audio, SilentMp3.id3v1()));
         Expect.equal(index.offsetOf(0), 502L, "ID3v2 标签之后带 Info 标记的 MP3 帧");
         Expect.equal(index.mp3FrameCount(), 10, "标签与只装元数据的 MP3 帧都不计入");
 
-        index = scan(SilentMp3.concat(SilentMp3.xingMp3Frame("Info", 44100, 2, 64), audio));
+        index = scan(Bytes.concat(SilentMp3.xingMp3Frame("Info", 44100, 2, 64), audio));
         Expect.equal(index.format().getSampleRate(), 48000f, "格式取自音频 MP3 帧，不取自只装元数据的那个");
         Expect.equal(index.mp3FrameCount(), 10, "只装元数据的 MP3 帧格式与音频不同也不计入");
 
         Expect.equal(rejection(info), NO_MP3, "只有元数据没有音频");
         byte[] free = SilentMp3.freeFormatMp3Frame(700);
-        Expect.equal(rejection(SilentMp3.concat(SilentMp3.xingMp3Frame("Info", 44100, 2, 64), free, free, free)),
+        Expect.equal(rejection(Bytes.concat(SilentMp3.xingMp3Frame("Info", 44100, 2, 64), free, free, free)),
                 FREE_FORMAT, "只装元数据的 MP3 帧有码率、音频是自由格式");
     }
 
@@ -309,7 +308,7 @@ public class Mp3FrameIndexTest {
             Expect.equal(index.mp3FrameCount(), 9, "最后一个 MP3 帧只剩 " + left + " 字节，不计入");
             Expect.equal(index.frameCount(), 10_368L, "剩 " + left + " 字节时的总帧数");
         }
-        byte[] cut = SilentMp3.concat(Arrays.copyOf(audio, 9 * 384 + 300), SilentMp3.id3v1());
+        byte[] cut = Bytes.concat(Arrays.copyOf(audio, 9 * 384 + 300), SilentMp3.id3v1());
         Expect.equal(scan(cut).mp3FrameCount(), 9, "不能拿后面的 ID3v1 标签凑成完整的 MP3 帧");
         Expect.equal(rejection(Arrays.copyOf(audio, 200)), NO_MP3, "连一个完整的 MP3 帧都没有");
     }
@@ -338,7 +337,7 @@ public class Mp3FrameIndexTest {
         // 碰巧有两个假的头部彼此印证还不够：整个文件是什么格式由第一个同步点决定，要更多证据
         for (byte[] unit : new byte[][]{SilentMp3.layer1Frame(), SilentMp3.layer2Frame(),
                 SilentMp3.mp3Frame(44100, 2, 128)}) {
-            Expect.equal(rejection(SilentMp3.concat(new byte[500], unit, unit, new byte[5000])), NO_MP3,
+            Expect.equal(rejection(Bytes.concat(new byte[500], unit, unit, new byte[5000])), NO_MP3,
                     "垃圾数据里孤立的两个头部");
         }
     }
@@ -346,23 +345,23 @@ public class Mp3FrameIndexTest {
     private static void rejectUnsupportedLayers() {
         Expect.section("Layer I / II");
         byte[] one = SilentMp3.layer1Frame();
-        Expect.equal(rejection(SilentMp3.concat(one, one, one, one)), LAYER_1, "Layer I");
+        Expect.equal(rejection(Bytes.concat(one, one, one, one)), LAYER_1, "Layer I");
         byte[] two = SilentMp3.layer2Frame();
-        Expect.equal(rejection(SilentMp3.concat(two, two, two, two)), LAYER_2, "Layer II");
-        Expect.equal(rejection(SilentMp3.concat(SilentMp3.id3v2(new byte[300]), two, two, SilentMp3.id3v1())),
+        Expect.equal(rejection(Bytes.concat(two, two, two, two)), LAYER_2, "Layer II");
+        Expect.equal(rejection(Bytes.concat(SilentMp3.id3v2(new byte[300]), two, two, SilentMp3.id3v1())),
                 LAYER_2, "带标签的 Layer II");
     }
 
     private static void rejectFreeFormat() {
         Expect.section("自由格式");
         byte[] free = SilentMp3.freeFormatMp3Frame(700);
-        Expect.equal(rejection(SilentMp3.concat(free, free, free, free, free)), FREE_FORMAT, "自由格式码流");
+        Expect.equal(rejection(Bytes.concat(free, free, free, free, free)), FREE_FORMAT, "自由格式码流");
 
         // 每个 MP3 帧的主数据里都藏一个假的 MP3 帧头，由它得出的长度 417 恰好等于间距，彼此能互相印证。
         // 只有在向后重新同步之前就认出自由格式，才不会把它们当成一首正常的 MP3
         byte[] trap = SilentMp3.freeFormatMp3Frame(417);
         System.arraycopy(SilentMp3.mp3Frame(44100, 2, 128), 0, trap, 50, 4);
-        Expect.equal(rejection(SilentMp3.concat(trap, trap, trap, trap, trap)), FREE_FORMAT,
+        Expect.equal(rejection(Bytes.concat(trap, trap, trap, trap, trap)), FREE_FORMAT,
                 "主数据里有假的 MP3 帧头的自由格式码流");
 
         // 填充位让 MP3 帧的长度差 1 字节，间距不是处处相等；假的 MP3 帧头同样彼此印证。
@@ -370,40 +369,33 @@ public class Mp3FrameIndexTest {
         byte[] padded = SilentMp3.freeFormatMp3Frame(418);
         padded[2] |= 0x02;
         System.arraycopy(SilentMp3.paddedMp3Frame(44100, 2, 128), 0, padded, 50, 4);
-        byte[] uneven = SilentMp3.concat(trap, padded, padded, trap, padded, padded);
-        byte[] even = SilentMp3.concat(trap, trap, trap, trap, trap, trap);
-        Expect.equal(rejection(SilentMp3.concat(uneven, even, even)), FREE_FORMAT, "带填充位的自由格式码流");
+        byte[] uneven = Bytes.concat(trap, padded, padded, trap, padded, padded);
+        byte[] even = Bytes.concat(trap, trap, trap, trap, trap, trap);
+        Expect.equal(rejection(Bytes.concat(uneven, even, even)), FREE_FORMAT, "带填充位的自由格式码流");
 
-        Expect.equal(rejection(SilentMp3.concat(SilentMp3.id3v2(new byte[300]), free, free, free)), FREE_FORMAT,
+        Expect.equal(rejection(Bytes.concat(SilentMp3.id3v2(new byte[300]), free, free, free)), FREE_FORMAT,
                 "带标签的自由格式码流");
     }
 
     // ================= 文件辅助 =================
 
     private static Mp3FrameIndex scan(byte[] content) throws IOException {
-        File file = writeTemp(content);
+        File file = TempFiles.write(".mp3", content);
         try {
             return Mp3FrameIndex.scan(file);
         } finally {
-            Files.deleteIfExists(file.toPath());
+            TempFiles.delete(file);
         }
     }
 
     /** 总时长毫秒。索引只给出总帧数，换算成时长由帧源统一来做 */
     private static long durationMs(byte[] content) throws IOException {
-        File file = writeTemp(content);
+        File file = TempFiles.write(".mp3", content);
         try (FrameSource source = FrameSource.open(file)) {
             return source.durationMs();
         } finally {
-            Files.deleteIfExists(file.toPath());
+            TempFiles.delete(file);
         }
-    }
-
-    private static File writeTemp(byte[] content) throws IOException {
-        File file = File.createTempFile("mp3test", ".mp3");
-        file.deleteOnExit();
-        Files.write(file.toPath(), content);
-        return file;
     }
 
     /** 扫描被拒绝时写给用户看的原因；没有被拒绝时返回 null */

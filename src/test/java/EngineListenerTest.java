@@ -3,8 +3,6 @@ import java.io.File;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
-import java.nio.channels.FileChannel;
-import java.nio.file.StandardOpenOption;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -114,9 +112,7 @@ public class EngineListenerTest {
         try {
             engine.play(first);
             Expect.isTrue(first.awaitNext(), "前一次播完");
-            try (FileChannel file = FileChannel.open(track.toPath(), StandardOpenOption.WRITE)) {
-                file.truncate(file.size() / 2);
-            }
+            TempFiles.truncate(track, track.length() / 2);
             engine.rewind();
             engine.play(second);
             Expect.isTrue(second.awaitNext(), "后一次停下，报给后一次的监听者");
