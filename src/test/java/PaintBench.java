@@ -14,7 +14,7 @@ import java.nio.file.Path;
  *
  * 本机没有音频设备，这里只量绘制与分配，量不到真实播放中的 CPU。
  *
- * 用法：java -cp out:test-out:tools-out PaintBench
+ * 用法：java -cp target/classes:target/test-classes PaintBench
  *
  * @author li1345825138
  * @date 10/14/2026

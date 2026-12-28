@@ -1,6 +1,5 @@
-/out/
-/test-out/
-/tools-out/
+/target/
+/.m2/
 /songs/
 /prototype/render/
 /audioplayer-diag.log

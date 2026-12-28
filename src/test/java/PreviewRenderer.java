@@ -13,7 +13,7 @@ import java.nio.file.Path;
  * 把控制面板的若干状态渲染成 PNG，用于人工比对原型。
  * 这是开发工具，不打进 jar，也不属于自动化测试（见规格的 Testing Decisions）。
  *
- * 用法：java -cp out:test-out:tools-out PreviewRenderer <输出目录>
+ * 用法：java -cp target/classes:target/test-classes PreviewRenderer <输出目录>
  *
  * @author li1345825138
  * @date 10/10/2026
