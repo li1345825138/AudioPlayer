@@ -406,13 +406,15 @@ public class Mp3FrameIndexTest {
         return file;
     }
 
-    /** 扫描被拒绝时的原因；没有被拒绝时返回 null */
+    /** 扫描被拒绝时写给用户看的原因；没有被拒绝时返回 null */
     private static String rejection(byte[] content) {
         try {
             scan(content);
             return null;
-        } catch (IOException e) {
+        } catch (UserFacingException e) {
             return e.getMessage();
+        } catch (IOException e) {
+            return "不是写给用户看的原因：" + e;
         }
     }
 }

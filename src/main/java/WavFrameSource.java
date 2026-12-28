@@ -45,20 +45,16 @@ public final class WavFrameSource implements FrameSource {
      * @return 帧源，读取位置在 data 起点
      */
     public static WavFrameSource open(File file) throws IOException {
+        RandomAccessFile raf = new RandomAccessFile(file, "r");
         try {
-            RandomAccessFile raf = new RandomAccessFile(file, "r");
+            WavHeader header = parseHeader(raf);
+            return new WavFrameSource(raf, header.format, header.dataOffset, header.frames);
+        } catch (IOException | RuntimeException e) {
             try {
-                WavHeader header = parseHeader(raf);
-                return new WavFrameSource(raf, header.format, header.dataOffset, header.frames);
-            } catch (IOException | RuntimeException e) {
-                try {
-                    raf.close();
-                } catch (IOException ignored) {
-                }
-                throw e;
+                raf.close();
+            } catch (IOException ignored) {
             }
-        } catch (IOException e) {
-            throw UserFacingException.from(e);
+            throw e;
         }
     }
 
@@ -83,11 +79,7 @@ public final class WavFrameSource implements FrameSource {
         if (frame < 0) frame = 0;
         if (frame > frames) frame = frames;
         this.position = frame;
-        try {
-            file.seek(dataOffset + frame * format.getFrameSize());
-        } catch (IOException e) {
-            throw UserFacingException.from(e);
-        }
+        file.seek(dataOffset + frame * format.getFrameSize());
     }
 
     /** {@inheritDoc} 不足一帧的尾部残余按末尾处理。 */
@@ -103,15 +95,11 @@ public final class WavFrameSource implements FrameSource {
         int requested = maxFrames * frameSize;
 
         int total = 0;
-        try {
-            while (total < requested) {
-                int read = file.read(buffer, offset + total, requested - total);
-                // 还没到总帧数，文件却没有数据了：打开之后被截短。返回 -1 会被当成正常播完
-                if (read < 0) throw UserFacingException.cutShort();
-                total += read;
-            }
-        } catch (IOException e) {
-            throw UserFacingException.from(e);
+        while (total < requested) {
+            int read = file.read(buffer, offset + total, requested - total);
+            // 还没到总帧数，文件却没有数据了：打开之后被截短。返回 -1 会被当成正常播完
+            if (read < 0) throw UserFacingException.cutShort();
+            total += read;
         }
         position += total / frameSize;
         return total;

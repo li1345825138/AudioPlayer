@@ -65,12 +65,8 @@ public final class Mp3FrameSource implements FrameSource {
      * @throws IOException 文件里没有 MP3 音频，或者是不受支持的格式
      */
     public static Mp3FrameSource open(File file) throws IOException {
-        try {
-            Mp3FrameIndex index = Mp3FrameIndex.scan(file);
-            return new Mp3FrameSource(new RandomAccessFile(file, "r"), index);
-        } catch (IOException e) {
-            throw UserFacingException.from(e);
-        }
+        Mp3FrameIndex index = Mp3FrameIndex.scan(file);
+        return new Mp3FrameSource(new RandomAccessFile(file, "r"), index);
     }
 
     @Override
@@ -266,8 +262,8 @@ public final class Mp3FrameSource implements FrameSource {
                 // 索引里明明还有，文件却没有数据了
                 if (read < 0) throw UserFacingException.cutShort();
             } catch (IOException e) {
-                failure = UserFacingException.from(e);
-                throw failure;
+                failure = e;
+                throw e;
             }
             done += read;
             if (done == index.lengthOf(mp3Frame)) {

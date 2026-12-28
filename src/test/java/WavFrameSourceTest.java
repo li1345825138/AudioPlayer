@@ -1,5 +1,6 @@
 import javax.sound.sampled.AudioFormat;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
@@ -275,34 +276,33 @@ public class WavFrameSourceTest {
         }
     }
 
-    private static void expectReadFailure(WavFrameSource source, byte[] block, String when) {
+    private static void expectReadFailure(WavFrameSource source, byte[] block, String when) throws IOException {
         try {
             int read = source.read(block, 0, block.length);
-            Expect.isTrue(false, when + "：应抛 IOException，实际返回 " + read);
-        } catch (IOException e) {
+            Expect.isTrue(false, when + "：应抛 UserFacingException，实际返回 " + read);
+        } catch (UserFacingException e) {
             String reason = e.getMessage();
             Expect.isTrue(reason != null && !reason.isBlank() && reason.chars().allMatch(c -> c < 128),
                     when + "：原因会显示给用户，要用英文写，实际为 " + reason);
         }
     }
 
-    /** 系统给出的文字随系统语言变，不能原样给用户看，换成固定的一句 */
+    /** 系统报告的错误原样抛出，不冒充帧源自己写给用户看的原因：给用户看什么由播放会话决定 */
     private static void systemReadError() throws IOException {
         Expect.section("系统报告的读写错误");
-        String reason = "The file could not be read: the system reported an error";
 
         // 名字像曲目、其实是目录：系统不让打开
         Path directory = Files.createTempDirectory("wavtest");
-        Expect.equal(failureOf(() -> WavFrameSource.open(directory.toFile()).close()), reason, "打不开");
+        Expect.equal(failureOf(() -> WavFrameSource.open(directory.toFile()).close()), FileNotFoundException.class, "打不开");
         Files.delete(directory);
 
         File wav = writeTemp(wavBytes(1, 8000, 1, 16, 8000));
         try {
             WavFrameSource source = WavFrameSource.open(wav);
             source.close();
-            Expect.equal(failureOf(() -> source.read(new byte[16], 0, 16)), reason, "播放中读不了");
-            // Repeat 的回跳也在播放循环里，失败了同样会显示给用户
-            Expect.equal(failureOf(() -> source.seekFrame(0)), reason, "跳转不了");
+            Expect.equal(failureOf(() -> source.read(new byte[16], 0, 16)), IOException.class, "播放中读不了");
+            // Repeat 的回跳也在播放循环里，失败了同样会报给用户
+            Expect.equal(failureOf(() -> source.seekFrame(0)), IOException.class, "跳转不了");
         } finally {
             cleanup(wav);
         }
@@ -312,13 +312,13 @@ public class WavFrameSourceTest {
         void run() throws IOException;
     }
 
-    /** 这个动作抛出的 IOException 的信息，没抛时为 null */
-    private static String failureOf(FileAction action) {
+    /** 这个动作抛出的 IOException 是哪一种，没抛时为 null */
+    private static Class<?> failureOf(FileAction action) {
         try {
             action.run();
             return null;
         } catch (IOException e) {
-            return e.getMessage();
+            return e.getClass();
         }
     }
 
@@ -411,7 +411,7 @@ public class WavFrameSourceTest {
         File file = writeTemp(content);
         try (WavFrameSource source = WavFrameSource.open(file)) {
             Expect.isTrue(false, "应被拒绝：" + reason);
-        } catch (IOException e) {
+        } catch (UserFacingException e) {
             Expect.equal(e.getMessage(), reason, "拒绝的原因");
         } finally {
             cleanup(file);

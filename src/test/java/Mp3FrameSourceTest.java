@@ -1,6 +1,7 @@
 import javax.sound.sampled.AudioFormat;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.ByteBuffer;
@@ -26,8 +27,6 @@ public class Mp3FrameSourceTest {
 
     /** 44100Hz 128kbps 的 MP3 帧的字节数 */
     private static final int MP3_FRAME_BYTES = 417;
-
-    private static final String SYSTEM_ERROR_REASON = "The file could not be read: the system reported an error";
 
     /**
      * @param args 不带参数时跑全部断言；带一个文件路径时只读那个文件，供 {@link #failuresLogged} 另起的 JVM 用
@@ -411,8 +410,9 @@ public class Mp3FrameSourceTest {
             try (FrameSource source = FrameSource.open(file)) {
                 truncate(file, left);
                 ByteArrayOutputStream heard = new ByteArrayOutputStream();
-                String reason = readUntilFailure(source, heard);
-                Expect.equal(reason, "The file could not be read to the end: it was cut short after it was opened", what + "读盘失败的原因");
+                IOException failure = readUntilFailure(source, heard);
+                Expect.equal(failure instanceof UserFacingException ? failure.getMessage() : failure,
+                        "The file could not be read to the end: it was cut short after it was opened", what + "读盘失败的原因");
                 Expect.isTrue(heard.size() <= left / MP3_FRAME_BYTES * 1152 * 4, what + "没有拿静音充数，读出了 " + heard.size() + " 字节");
                 Expect.isTrue(Arrays.equals(heard.toByteArray(), 0, heard.size(), whole, 0, heard.size()), what + "失败之前读出的内容是对的");
                 Expect.equal(source.positionFrame() * 4, (long) heard.size(), what + "失败的那次读取没有推进位置");
@@ -443,14 +443,14 @@ public class Mp3FrameSourceTest {
         }
     }
 
-    /** 小块小块地读，直到抛出 IOException，返回它的信息；先读到了末尾则返回 null */
-    private static String readUntilFailure(FrameSource source, ByteArrayOutputStream heard) {
+    /** 小块小块地读，直到抛出 IOException，返回它；先读到了末尾则返回 null */
+    private static IOException readUntilFailure(FrameSource source, ByteArrayOutputStream heard) {
         byte[] buffer = new byte[4 * 500];
         try {
             for (int read; (read = source.read(buffer, 0, buffer.length)) != -1; ) heard.write(buffer, 0, read);
             return null;
         } catch (IOException e) {
-            return e.getMessage();
+            return e;
         }
     }
 
@@ -462,8 +462,9 @@ public class Mp3FrameSourceTest {
             source.close();
             Expect.equal(source.format().getSampleRate(), 44100f, "格式仍可读");
             Expect.equal(source.frameCount(), 20 * 1152L, "总帧数仍可读");
-            // 底层文件读不了，是一次真正的读盘失败，不是坏的 MP3 帧
-            Expect.equal(readUntilFailure(source, new ByteArrayOutputStream()), SYSTEM_ERROR_REASON, "再读抛 IOException");
+            // 底层文件读不了，是一次真正的读盘失败，不是坏的 MP3 帧。系统的错误原样抛出，给用户看什么由播放会话决定
+            IOException failure = readUntilFailure(source, new ByteArrayOutputStream());
+            Expect.equal(failure == null ? null : failure.getClass(), IOException.class, "再读抛出系统的 IOException");
         } finally {
             cleanup(file);
         }
@@ -493,14 +494,14 @@ public class Mp3FrameSourceTest {
                 SilentMp3.layer2Frame(), SilentMp3.layer2Frame(), SilentMp3.layer2Frame(), SilentMp3.layer2Frame());
     }
 
-    /** 名字像曲目、其实是目录：系统不让打开，它给出的文字随系统语言变，不能给用户看 */
+    /** 名字像曲目、其实是目录：系统不让打开。原样抛出，不冒充帧源自己写给用户看的原因 */
     private static void systemErrorOnOpen() throws IOException {
         Expect.section("装载时系统报告的读写错误");
         Path directory = Files.createTempDirectory("mp3source");
         try (FrameSource source = Mp3FrameSource.open(directory.toFile())) {
             Expect.isTrue(false, "目录应当打不开");
         } catch (IOException e) {
-            Expect.equal(e.getMessage(), SYSTEM_ERROR_REASON, "原因是固定的一句");
+            Expect.equal(e.getClass(), FileNotFoundException.class, "抛出的是系统自己的错误");
         } finally {
             Files.delete(directory);
         }
@@ -510,7 +511,7 @@ public class Mp3FrameSourceTest {
         File file = writeTemp(parts);
         try (FrameSource source = FrameSource.open(file)) {
             Expect.isTrue(false, "应被拒绝：" + reason);
-        } catch (IOException e) {
+        } catch (UserFacingException e) {
             Expect.equal(e.getMessage(), reason, "拒绝的原因");
         } finally {
             cleanup(file);
@@ -546,8 +547,6 @@ public class Mp3FrameSourceTest {
                         "写明是第几个、抛了什么：" + lines[0]);
                 Expect.isTrue(lines[1].contains("第 20 个 MP3 帧"), "格式不一致的也写：" + lines[1]);
             }
-            // 给用户看的只有固定的一句，出了什么错要从日志里查。"Stream Closed" 是 JDK 读已关闭的文件时给出的
-            Expect.isTrue(log.contains("Stream Closed"), "系统报告的读写错误留下原文，输出：" + log);
         } finally {
             cleanup(file);
             Files.deleteIfExists(directory.resolve("audioplayer-diag.log"));
@@ -555,7 +554,7 @@ public class Mp3FrameSourceTest {
         }
     }
 
-    /** 子进程里跑的：从头读完；再跳到坏的 MP3 帧之后，这次的预热会经过那两个；最后关掉再读，造出一次系统报告的错误 */
+    /** 子进程里跑的：从头读完；再跳到坏的 MP3 帧之后，这次的预热会经过那两个 */
     private static void readForDiagnostics(File file) throws IOException {
         try (FrameSource source = FrameSource.open(file)) {
             readToEnd(source);
@@ -563,9 +562,6 @@ public class Mp3FrameSourceTest {
             source.read(new byte[4], 0, 4);
             source.seekFrame(25 * 1152);
             readToEnd(source);
-            source.close();
-            source.seekFrame(0);
-            readUntilFailure(source, new ByteArrayOutputStream());
         }
     }
 

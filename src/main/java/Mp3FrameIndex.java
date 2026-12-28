@@ -54,7 +54,7 @@ public final class Mp3FrameIndex {
      * @param file MP3 文件
      * @return 至少含一个 MP3 帧的索引
      * @throws UserFacingException 文件里没有 MP3 音频，或者是不受支持的格式
-     * @throws IOException 读文件时系统报告的错误，原样抛出，由 {@link Mp3FrameSource#open} 换成给用户看的原因
+     * @throws IOException 读文件时系统报告的错误
      */
     public static Mp3FrameIndex scan(File file) throws IOException {
         try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
