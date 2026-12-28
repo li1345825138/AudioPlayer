@@ -1,0 +1,243 @@
+import javax.sound.sampled.AudioFormat;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * 引擎回归断言共用的一套装配：真实的引擎与帧源，接在 {@link FakeLine} 上，一个场景用一套。
+ * 引擎怎么装好、怎么出声只写在这里，接口变了只改这一处。
+ *
+ * @author li1345825138
+ * @date 12/28/2026
+ */
+final class EngineRig implements AutoCloseable {
+
+    /** 帧源至多被读这么多次，远超任何一个场景的需要。播放循环空转时到此为止，不让它拖住构建或写满内存 */
+    private static final int MAX_READS = 1000;
+
+    final Sample sample;
+    final FakeLine line;
+    final RecordedEvents events = new RecordedEvents();
+    final StreamingEngine engine;
+
+    private volatile int reads;
+    private volatile IOException readFailure;
+
+    /** 最近一根读帧源或写音频线的线程，也就是最近一根播放线程 */
+    private volatile Thread player;
+
+    private final AtomicReference<Runnable> beforeNextWrite = new AtomicReference<>();
+
+    private EngineRig(Sample sample, FakeLine.Unspecified unspecified) throws Exception {
+        this.sample = sample;
+        this.line = new FakeLine(unspecified);
+        line.beforeWrite(() -> {
+            player = Thread.currentThread();
+            Runnable action = beforeNextWrite.getAndSet(null);
+            if (action != null) action.run();
+        });
+        this.engine = StreamingEngine.openOn(new WatchedSource(FrameSource.open(sample.file())), line, events);
+    }
+
+    /** 一个场景。中途抛出异常只算这个场景失败，其余的照跑 */
+    @FunctionalInterface
+    interface Scenario {
+        void run(EngineRig rig) throws Exception;
+    }
+
+    /** 对音频线文档没有说死的每一种可能各跑一遍 */
+    static void run(String name, Sample sample, Scenario scenario) {
+        for (FakeLine.Unspecified unspecified : FakeLine.Unspecified.ALL) {
+            Expect.section(name + "，" + sample.name() + "，" + unspecified);
+            try (EngineRig rig = new EngineRig(sample, unspecified)) {
+                scenario.run(rig);
+            } catch (Exception e) {
+                Expect.equal(e, null, "场景走到最后");
+            }
+        }
+    }
+
+    // ================= 操作 =================
+
+    void play() throws IOException {
+        engine.play();
+    }
+
+    /** 出声，等音频线走到这一帧停住（按音频线的位置计），引擎写满了等在那里 */
+    void playTo(long linePosition) throws Exception {
+        line.holdAt(linePosition);
+        play();
+        awaitHeld();
+    }
+
+    /** 已经在播：放行到这一帧再停住 */
+    void advanceTo(long linePosition) throws Exception {
+        line.holdAt(linePosition);
+        awaitHeld();
+    }
+
+    private void awaitHeld() throws InterruptedException {
+        if (line.awaitBlocked()) return;
+        throw new IllegalStateException("引擎没有写满音频线后停下来等：写出 " + line.written().length + " 字节，上报自己播完 "
+                + events.finishedCount() + " 次、播到中途失败 " + events.failures().size() + " 次");
+    }
+
+    /** 已经在播：放行，等引擎自己停下来上报。开着 Repeat 时不能用，它不会停 */
+    void playOut() throws Exception {
+        line.release();
+        awaitEvent();
+    }
+
+    void awaitEvent() throws InterruptedException {
+        if (!events.awaitNext()) throw new IllegalStateException("引擎没有上报任何事件");
+    }
+
+    /** 引擎下一次写音频线之前，先在播放线程上执行这段代码 */
+    void beforeNextWrite(Runnable action) {
+        beforeNextWrite.set(action);
+    }
+
+    /** 从现在起帧源一读就抛出它 */
+    void failReads(IOException cause) {
+        readFailure = cause;
+    }
+
+    // ================= 读数与断言 =================
+
+    long positionMs() {
+        return engine.progress().positionMs();
+    }
+
+    /** 帧源被引擎读了几次 */
+    int reads() {
+        return reads;
+    }
+
+    /** 播放线程起过，并且已经退出 */
+    boolean playerExited() {
+        return player != null && !player.isAlive();
+    }
+
+    /** 断言内容逐字节一致。不一致时报出从哪里开始不同，不打印内容 */
+    static void expectSame(byte[] actual, byte[] expected, String what) {
+        int at = Arrays.mismatch(actual, expected);
+        Expect.equal(at < 0 ? "一致" : "从第 " + at + " 字节起不同，应有 " + expected.length + " 字节，实际 "
+                + actual.length + " 字节", "一致", what);
+    }
+
+    /** 先关闭引擎再数事件：关闭会等播放线程退出，之后不会再有新的 */
+    void closeAndExpect(int finished, int failed) {
+        engine.close();
+        Expect.isTrue(playerExited(), "关闭返回时播放线程已经退出");
+        Expect.equal(events.finishedCount(), finished, "上报自己播完的次数");
+        Expect.equal(events.failures().size(), failed, "上报播到中途失败的次数");
+    }
+
+    @Override
+    public void close() {
+        engine.close();
+    }
+
+    // ================= 曲目 =================
+
+    /**
+     * 一首合成曲目，连同不经过引擎读出的整首 PCM。
+     * @param name 失败信息里怎么称呼它
+     */
+    record Sample(String name, File file, AudioFormat audioFormat, byte[] pcm) {
+
+        static Sample wav(int frames) throws IOException {
+            return of("WAV", SampleTrack.wav(frames));
+        }
+
+        static Sample mp3(int mp3Frames) throws IOException {
+            return of("MP3", SampleTrack.mp3(mp3Frames));
+        }
+
+        private static Sample of(String name, File file) throws IOException {
+            try (FrameSource source = FrameSource.open(file)) {
+                return new Sample(name, file, source.format(), SampleTrack.pcm(file));
+            }
+        }
+
+        /** 总帧数 */
+        int frames() {
+            return pcm.length / audioFormat.getFrameSize();
+        }
+
+        /** 这么多毫秒是多少帧 */
+        long frame(long ms) {
+            return Math.round(ms * audioFormat.getFrameRate() / 1000.0);
+        }
+
+        /** 这么多帧是多少毫秒 */
+        long ms(long frame) {
+            return Math.round(frame * 1000.0 / audioFormat.getFrameRate());
+        }
+
+        /** 从某一帧到末尾的内容 */
+        byte[] from(long frame) {
+            return between(frame, frames());
+        }
+
+        /** 两帧之间的内容，不含后一帧；超出末尾的部分不算 */
+        byte[] between(long from, long to) {
+            int frameSize = audioFormat.getFrameSize();
+            return Arrays.copyOfRange(pcm, (int) from * frameSize, (int) Math.min(to, frames()) * frameSize);
+        }
+
+        /** 整首重复若干遍 */
+        byte[] rounds(int rounds) {
+            ByteArrayOutputStream all = new ByteArrayOutputStream();
+            for (int i = 0; i < rounds; i++) all.writeBytes(pcm);
+            return all.toByteArray();
+        }
+    }
+
+    // ================= 帧源 =================
+
+    /** 真实的帧源，外加数读取次数、按测试的要求抛出读盘失败 */
+    private final class WatchedSource implements FrameSource {
+
+        private final FrameSource source;
+
+        WatchedSource(FrameSource source) {
+            this.source = source;
+        }
+
+        @Override
+        public int read(byte[] buffer, int offset, int length) throws IOException {
+            player = Thread.currentThread();
+            if (++reads > MAX_READS) throw new IOException("帧源被读了 " + MAX_READS + " 次还没完，播放循环在空转");
+            if (readFailure != null) throw readFailure;
+            return source.read(buffer, offset, length);
+        }
+
+        @Override
+        public AudioFormat format() {
+            return source.format();
+        }
+
+        @Override
+        public long frameCount() {
+            return source.frameCount();
+        }
+
+        @Override
+        public long positionFrame() {
+            return source.positionFrame();
+        }
+
+        @Override
+        public void seekFrame(long frame) throws IOException {
+            source.seekFrame(frame);
+        }
+
+        @Override
+        public void close() throws IOException {
+            source.close();
+        }
+    }
+}
