@@ -74,9 +74,10 @@ public interface FrameSource extends Closeable {
     /**
      * 把读取位置挪到指定帧，越界钳制到 [0, {@link #frameCount()}]。
      * 之后读到的内容与从头顺序读到该帧时相同。
+     * 只记下位置，不读盘：真正的定位留到下一次 {@link #read}，读盘失败也在那时才抛出，由播放循环上报。
      * @param frame 目标帧号
      */
-    void seekFrame(long frame) throws IOException;
+    void seekFrame(long frame);
 
     /**
      * 从当前位置顺序读出 PCM，并把读取位置推进相应的帧数。
