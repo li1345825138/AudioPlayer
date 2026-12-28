@@ -29,3 +29,5 @@
 同日补充：帧源抛出的失败原因一律是 `UnplayableTrackException`，用英文写好，原样显示给用户。系统报告的读写错误不能原样显示，那段文字随系统语言变，在中文 Windows 上是中文；帧源把它换成固定的一句，原文写进诊断日志。
 
 同日再补充：曲库扫描原先自己另列了一份扩展名，再加一种格式其实要改两处。现在扩展名与帧源的对应只在 `FrameSource.openerFor` 里，`FrameSource.open` 与曲库扫描（经 `FrameSource.supports`）都问它，所以上文"只需写一个帧源，并加一行"重新成立，只是那一行在 `openerFor` 里，不在 `open` 里。它仍是一个 `switch`，没有引入注册机制。曲库为空时的提示写着格式的名字，那句文字要另外改。
+
+同日更正：上面"帧源把系统的读写错误换成固定的一句"已不再成立。帧源现在照原样抛出系统的错误，给用户看什么只由播放会话决定，见 `2026-10-14-playback-session-seam.md` 末尾。帧源只需记住一条：自己判断出来的原因用 `UserFacingException`（即原来的 `UnplayableTrackException`）抛。
