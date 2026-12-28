@@ -3,7 +3,7 @@ import java.util.List;
 
 /**
  * 极简断言工具。
- * 项目刻意不引入 JUnit 或构建工具，保持"纯 JDK + 单个可分发 jar"的分发方式。
+ * 项目刻意不引入 JUnit 之类的测试框架：每个套件是带 main() 的独立程序，由 Maven 构建逐个另起 JVM 运行。
  * 用法：在测试类里调用 expect 系列方法，末尾用 report() 汇总并以非零退出码表示失败。
  *
  * @author li1345825138
