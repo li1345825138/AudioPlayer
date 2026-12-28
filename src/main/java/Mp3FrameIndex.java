@@ -3,6 +3,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Objects;
 
 /**
@@ -29,12 +30,16 @@ public final class Mp3FrameIndex {
     /** 每个 MP3 帧的字节数。Layer III 最长 1441 字节，short 放得下 */
     private final short[] lengths;
 
-    private Mp3FrameIndex(Header first, long[] offsets, short[] lengths) {
+    /** 采样率或声道数与第一个音频 MP3 帧不一致的那些 MP3 帧的序号 */
+    private final BitSet mismatched;
+
+    private Mp3FrameIndex(Header first, long[] offsets, short[] lengths, BitSet mismatched) {
         // 解码器交出的是 16 位有符号小端 PCM，采样率与声道数随文件
         this.format = new AudioFormat(first.sampleRate, 16, first.channels, true, false);
         this.framesPerMp3Frame = first.frames();
         this.offsets = offsets;
         this.lengths = lengths;
+        this.mismatched = mismatched;
     }
 
     /**
@@ -90,6 +95,15 @@ public final class Mp3FrameIndex {
     }
 
     /**
+     * 某个 MP3 帧的采样率与声道数是否与 {@link #format()} 一致。
+     * 不一致的仍占着索引里的位置、计入总帧数，但解出来的 PCM 不能用，要按坏帧处理。
+     * @param mp3Frame MP3 帧的序号，从 0 起
+     */
+    public boolean matchesFormat(int mp3Frame) {
+        return !mismatched.get(Objects.checkIndex(mp3Frame, offsets.length));
+    }
+
+    /**
      * 某一帧落在哪个 MP3 帧里。它在那个 MP3 帧解出的 PCM 里排第 {@code frame % framesPerMp3Frame()}。
      * @param frame 帧号，必须在 [0, frameCount()) 之内；读到末尾时的位置 frameCount() 不落在任何 MP3 帧里
      * @return MP3 帧的序号，从 0 起
@@ -135,6 +149,7 @@ public final class Mp3FrameIndex {
 
         private long[] offsets = new long[1024];
         private short[] lengths = new short[1024];
+        private final BitSet mismatched = new BitSet();
         private int count;
 
         Scanner(RandomAccessFile file) throws IOException {
@@ -163,13 +178,14 @@ public final class Mp3FrameIndex {
                 // 只有开头的头帧不算音频；曲目中间不会有，不必逐个去查
                 if (first != null || !isMetadataOnly(position, header)) {
                     if (first == null) first = header;
+                    if (!header.sameFormat(first)) mismatched.set(count);
                     add(position, header.length());
                 }
                 position += header.length();
                 previous = header;
             }
             if (first == null) throw new IOException("No MP3 audio found in this file");
-            return new Mp3FrameIndex(first, Arrays.copyOf(offsets, count), Arrays.copyOf(lengths, count));
+            return new Mp3FrameIndex(first, Arrays.copyOf(offsets, count), Arrays.copyOf(lengths, count), mismatched);
         }
 
         /**

@@ -241,10 +241,15 @@ public class Mp3FrameIndexTest {
         Expect.equal(index.offsetOf(5), 2085L, "它的位置");
         Expect.equal(index.lengthOf(5), 384, "它的长度按自己的帧头算");
         Expect.equal(index.offsetOf(6), 2469L, "它之后的 MP3 帧");
+        for (int i = 0; i < 11; i++) {
+            Expect.equal(index.matchesFormat(i), i != 5, "第 " + i + " 个 MP3 帧与曲目格式是否一致");
+        }
 
         index = scan(SilentMp3.concat(five, SilentMp3.frames(5, 44100, 1, 128)));
         Expect.equal(index.mp3FrameCount(), 10, "后半段变成单声道");
         Expect.equal(index.format().getChannels(), 2, "声道数仍取自第一个 MP3 帧");
+        Expect.isTrue(index.matchesFormat(4), "变之前与曲目格式一致");
+        Expect.isFalse(index.matchesFormat(5), "声道数变了就不一致");
         Expect.equal(index.frameCount(), 11_520L, "总帧数仍是 MP3 帧数 × 1152");
 
         byte[] layer2 = SilentMp3.layer2Frame();
