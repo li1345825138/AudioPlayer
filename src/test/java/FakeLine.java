@@ -126,6 +126,11 @@ final class FakeLine implements SourceDataLine {
         beforeWrite = action;
     }
 
+    /** 线是不是启动着：start 过，之后没有停线也没有关闭 */
+    synchronized boolean started() {
+        return started;
+    }
+
     /** 收下的全部内容，包括后来被冲刷掉的 */
     synchronized byte[] written() {
         return written.toByteArray();
