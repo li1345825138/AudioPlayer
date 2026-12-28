@@ -1,6 +1,7 @@
 import javax.sound.sampled.AudioFormat;
 import java.io.File;
 import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.nio.file.Files;
 
 /**
@@ -28,6 +29,7 @@ public class WavFrameSourceTest {
         extensiblePcm();
         emptyData();
         readArgumentCheck();
+        cutShortWhileOpen();
 
         System.exit(Expect.report(WavFrameSourceTest.class));
     }
@@ -242,6 +244,42 @@ public class WavFrameSourceTest {
             }
         } finally {
             cleanup(wav);
+        }
+    }
+
+    /** 打开之后文件才被截短：没到总帧数却读不出数据是读盘失败，不能当成播完 */
+    private static void cutShortWhileOpen() throws IOException {
+        Expect.section("打开之后被截短");
+        File wav = writeTemp(wavBytes(1, 8000, 1, 16, 8000));
+        try (WavFrameSource source = WavFrameSource.open(wav)) {
+            byte[] block = new byte[1000 * 2];
+            try (RandomAccessFile cut = new RandomAccessFile(wav, "rw")) {
+                cut.setLength(cut.length() - 4000 * 2);     // 后一半没了，还剩前 4000 帧
+            }
+
+            source.seekFrame(3000);
+            Expect.equal(source.read(block, 0, block.length), block.length, "截断点之前照常读出");
+            expectReadFailure(source, block, "截断点恰好在这次读取的起点");
+            source.seekFrame(6000);
+            expectReadFailure(source, block, "截断点比读取位置更早");
+            source.seekFrame(3500);
+            expectReadFailure(source, block, "截断点落在这次读取的中间");
+
+            source.seekFrame(8000);
+            Expect.equal(source.read(block, 0, block.length), -1, "已在总帧数处仍是正常的末尾");
+        } finally {
+            cleanup(wav);
+        }
+    }
+
+    private static void expectReadFailure(WavFrameSource source, byte[] block, String when) {
+        try {
+            int read = source.read(block, 0, block.length);
+            Expect.isTrue(false, when + "：应抛 IOException，实际返回 " + read);
+        } catch (IOException e) {
+            String reason = e.getMessage();
+            Expect.isTrue(reason != null && !reason.isBlank() && reason.chars().allMatch(c -> c < 128),
+                    when + "：原因会显示给用户，要用英文写，实际为 " + reason);
         }
     }
 
