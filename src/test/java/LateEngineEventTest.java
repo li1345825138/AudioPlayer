@@ -26,8 +26,8 @@ public class LateEngineEventTest {
         Expect.section("同一首曲目的前一遍，停止并重播之后才报到的播完");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-        FakeEngine engine = stopAndReplay(session, engines, recorder);
+        PlaybackSession session = stopAndReplay(engines, recorder);
+        FakeEngine engine = engines.at(0);
 
         engine.listenerOf(0).finished();
         Expect.equal(engine.lastCall(), "play", "引擎仍在出声");
@@ -45,8 +45,8 @@ public class LateEngineEventTest {
         Expect.section("同一首曲目的前一遍，停止并重播之后才报到的中途失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-        FakeEngine engine = stopAndReplay(session, engines, recorder);
+        PlaybackSession session = stopAndReplay(engines, recorder);
+        FakeEngine engine = engines.at(0);
 
         engine.listenerOf(0).failed(new UserFacingException("The disk could not be read"));
         Expect.equal(session.state(), PlaybackState.Playing, "新的一遍仍在播放");
@@ -66,9 +66,7 @@ public class LateEngineEventTest {
         Expect.section("前一遍失败之后、报到之前就停止并重播");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
         engines.at(0).setUsable(false);
         session.stop();
         session.play("a.wav");
@@ -85,8 +83,8 @@ public class LateEngineEventTest {
         Expect.section("暂停期间报到的播完");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-        FakeEngine engine = playToTheMiddle(session, engines, recorder);
+        PlaybackSession session = playToTheMiddle(engines, recorder);
+        FakeEngine engine = engines.at(0);
         session.pause();
         Expect.isTrue(Await.until(() -> engine.count("pause") == 1), "用户暂停");
 
@@ -107,8 +105,8 @@ public class LateEngineEventTest {
         Expect.section("暂停之前的事件，继续播放之后才报到");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-        FakeEngine engine = playToTheMiddle(session, engines, recorder);
+        PlaybackSession session = playToTheMiddle(engines, recorder);
+        FakeEngine engine = engines.at(0);
         session.pause();
         session.play("a.wav");
         Expect.isTrue(Await.until(() -> engine.count("play") == 2), "暂停后继续");
@@ -124,23 +122,23 @@ public class LateEngineEventTest {
     // ================= 小工具 =================
 
     /** 播起一首曲目，播到第 30 秒，总长 90 秒 */
-    private static FakeEngine playToTheMiddle(PlaybackSession session, FakeEngine.Factory engines, RecordedNotices recorder) {
+    private static PlaybackSession playToTheMiddle(FakeEngine.Factory engines, RecordedNotices recorder) {
         engines.durationNext = 90_000;
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
         reachTheMiddle(engines.at(0), recorder);
-        return engines.at(0);
+        return session;
     }
 
     /** 播起一首曲目，停止，再播同一首，直到后一遍已经在同一条引擎上播到第 30 秒 */
-    private static FakeEngine stopAndReplay(PlaybackSession session, FakeEngine.Factory engines, RecordedNotices recorder) {
-        FakeEngine engine = playToTheMiddle(session, engines, recorder);
+    private static PlaybackSession stopAndReplay(FakeEngine.Factory engines, RecordedNotices recorder) {
+        PlaybackSession session = playToTheMiddle(engines, recorder);
+        FakeEngine engine = engines.at(0);
         session.stop();
         session.play("a.wav");
         Expect.isTrue(Await.until(() -> engine.count("play") == 2), "停止后重播");
         Expect.equal(engines.count(), 1, "前后两遍用的是同一条引擎");
         reachTheMiddle(engine, recorder);
-        return engine;
+        return session;
     }
 
     private static void reachTheMiddle(FakeEngine engine, RecordedNotices recorder) {

@@ -78,10 +78,7 @@ public class PlaybackSessionTest {
     private static void switchingTrackReleasesTheOldOne() {
         Expect.section("换曲目释放旧的那一首");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        PlaybackSession session = newSession(engines);
-
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", new RecordedNotices());
 
         session.play("b.wav");
         Expect.isTrue(Await.until(() -> engines.count() == 2), "换了曲目要重新装载");
@@ -233,11 +230,9 @@ public class PlaybackSessionTest {
         Expect.section("续播时出声失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-
         engines.durationNext = 90_000;
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
+
         engines.at(0).setProgress(30_000, 90_000);
         session.pause();
         engines.at(0).setPlayFailure("Line refused to start");
@@ -252,11 +247,9 @@ public class PlaybackSessionTest {
         Expect.section("播到中途失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-
         engines.durationNext = 90_000;
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
+
         engines.at(0).setProgress(30_000, 90_000);
         Expect.isTrue(Await.until(() -> new Progress(30_000, 90_000).equals(recorder.lastProgress())), "已经播到中途");
 
@@ -277,10 +270,8 @@ public class PlaybackSessionTest {
         Expect.section("刚暂停就报到的中途失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
 
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
         session.pause();
         Expect.isTrue(Await.until(() -> engines.at(0).count("pause") == 1), "用户暂停");
         Expect.equal(recorder.failures(), List.of(), "暂停本身不是播放失败");
@@ -294,10 +285,8 @@ public class PlaybackSessionTest {
         Expect.section("停止之后才报到的中途失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
 
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
         session.stop();
         Expect.isTrue(Await.until(() -> engines.at(0).count("rewind") == 1), "用户停止");
 
@@ -312,10 +301,7 @@ public class PlaybackSessionTest {
         Expect.section("切歌之后才报到的中途失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
 
         CountDownLatch gate = new CountDownLatch(1);
         engines.gate = gate;
@@ -336,10 +322,8 @@ public class PlaybackSessionTest {
         Expect.section("用户操作与正常播完都不是播放失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
 
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
         session.pause();
         Expect.isTrue(Await.until(() -> engines.at(0).count("pause") == 1), "用户暂停");
         session.play("a.wav");
@@ -383,11 +367,9 @@ public class PlaybackSessionTest {
         Expect.section("曲目播完");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-
         engines.durationNext = 6_000;
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
+
         engines.at(0).finish();                      // 引擎报告：播完了
 
         Expect.isTrue(Await.until(() -> session.state() == PlaybackState.Stopped), "播完回到停止");
@@ -424,10 +406,7 @@ public class PlaybackSessionTest {
         Expect.section("切歌之后、新曲目装载途中才报到的播完");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
 
         CountDownLatch gate = new CountDownLatch(1);
         engines.gate = gate;
@@ -447,10 +426,8 @@ public class PlaybackSessionTest {
         Expect.section("切歌之后、新曲目已经在播才报到的播完");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
 
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
         session.play("b.wav");
         Expect.isTrue(Await.until(() -> engines.count() == 2 && engines.at(1).count("play") == 1), "切歌后新曲目出声");
         engines.at(1).setProgress(30_000, 90_000);
@@ -471,10 +448,7 @@ public class PlaybackSessionTest {
         Expect.section("停止");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         RecordedNotices recorder = new RecordedNotices();
-        PlaybackSession session = new PlaybackSession(engines, recorder);
-
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", recorder);
 
         session.stop();
         Expect.equal(session.state(), PlaybackState.Stopped, "停止后状态为 Stopped");
@@ -489,10 +463,7 @@ public class PlaybackSessionTest {
     private static void resumeDoesNotRewind() {
         Expect.section("暂停后续播");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        PlaybackSession session = newSession(engines);
-
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", new RecordedNotices());
 
         session.pause();
         Expect.equal(session.state(), PlaybackState.Paused, "暂停后状态为 Paused");
@@ -524,10 +495,7 @@ public class PlaybackSessionTest {
     private static void repeatClearedWhenPaused() {
         Expect.section("Repeat 只在播放中有效");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        PlaybackSession session = newSession(engines);
-
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", new RecordedNotices());
 
         session.setRepeat(true);
         Expect.isTrue(session.repeat(), "播放中可以开 Repeat");
@@ -541,10 +509,7 @@ public class PlaybackSessionTest {
     private static void forgetReleasesTheLoadedTrack() {
         Expect.section("放掉手上那一首");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        PlaybackSession session = newSession(engines);
-
-        session.play("a.wav");
-        Expect.isTrue(Await.until(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        PlaybackSession session = engines.startPlaying("a.wav", new RecordedNotices());
 
         // 曲库变了：同一个路径上的文件可能已经被换掉，缓存里的音频不再作数
         session.forget();
