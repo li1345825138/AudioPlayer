@@ -106,15 +106,24 @@ public final class StreamingEngine implements AudioEngine {
         FrameSource opened = FrameSource.open(new File(trackPath));
         AudioFormat format = opened.format();
         try {
-            SourceDataLine line = AudioSystem.getSourceDataLine(format);
-            line.open(format, bufferBytes(format));
-            return new StreamingEngine(opened, line, listener);
+            return openOn(opened, AudioSystem.getSourceDataLine(format), listener);
         } catch (LineUnavailableException | RuntimeException e) {
             closeQuietly(opened);
             Diag.log("打开音频线失败 " + trackPath, e);
             // 说清楚问题在设备这一头，别让用户以为是文件坏了
             throw new IOException("The audio output device could not be opened for " + format, e);
         }
+    }
+
+    /**
+     * 打开给定的输出音频线，在它上面装好引擎。包内可见是为了让断言换掉输出音频线，生产代码一律走 {@link #open}。
+     * @param source 已经打开的帧源，成功之后归引擎关闭
+     * @param line 还没有打开的输出音频线
+     */
+    static StreamingEngine openOn(FrameSource source, SourceDataLine line, AudioEngine.Listener listener)
+            throws LineUnavailableException {
+        line.open(source.format(), bufferBytes(source.format()));
+        return new StreamingEngine(source, line, listener);
     }
 
     @Override
