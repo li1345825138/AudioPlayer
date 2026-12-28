@@ -1,0 +1,84 @@
+import javax.sound.sampled.AudioFormat;
+import java.io.Closeable;
+import java.io.File;
+import java.io.IOException;
+import java.util.Locale;
+
+/**
+ * 帧源：把一种文件格式变成 PCM 音频，供流式播放引擎顺序读取。
+ * 每种受支持的格式各有一个实现；引擎只认这个接口，不关心手上是哪一种。
+ * 位置、长度与跳转都以帧（PCM 采样帧）计。
+ *
+ * 实现方要守的约定：
+ * - 打开即完成装载，读取位置在第 0 帧。装不了就抛带可读原因的 IOException，并且不留下打开着的文件。
+ * - {@link #format()} 与 {@link #frameCount()} 打开之后不再变化，关闭之后仍可读：
+ *   进度读数在引擎的锁外取它们，可能正好撞上关闭。
+ * - 其余方法不必加锁：读取在播放线程、跳转与关闭在命令线程，由引擎把它们错开。
+ * - 从头读到末尾，读出的总帧数恰好等于 {@link #frameCount()}：进度与 Repeat 的取余都以它为准。
+ * - 读盘失败抛 IOException。别让其它异常漏出去，播放线程只认这一种。
+ *
+ * @author li1345825138
+ * @date 12/27/2026
+ */
+public interface FrameSource extends Closeable {
+
+    /**
+     * 按扩展名（不区分大小写）选择帧源并打开文件。支持一种新格式，就在这里加一行。
+     * @param file 曲目文件
+     * @return 装载好的帧源，读取位置在第 0 帧
+     * @throws IOException 扩展名没有对应的帧源，或者文件装载不了
+     */
+    static FrameSource open(File file) throws IOException {
+        String name = file.getName();
+        int dot = name.lastIndexOf('.');
+        String extension = dot < 0 ? "" : name.substring(dot).toLowerCase(Locale.ROOT);
+        return switch (extension) {
+            case ".wav" -> WavFrameSource.open(file);
+            // 原因会展示给用户，界面文字是英文
+            default -> throw new IOException("Unsupported audio file type: " + name);
+        };
+    }
+
+    /** 读出的 PCM 的音频格式 */
+    AudioFormat format();
+
+    /** 总帧数 */
+    long frameCount();
+
+    /** 当前读取位置（帧号，从 0 起）：下一次读取从这一帧开始 */
+    long positionFrame();
+
+    /**
+     * 把读取位置挪到指定帧，越界钳制到 [0, {@link #frameCount()}]。
+     * 之后读到的内容与从头顺序读到该帧时相同。
+     * @param frame 目标帧号
+     */
+    void seekFrame(long frame) throws IOException;
+
+    /**
+     * 从当前位置顺序读出 PCM，并把读取位置推进相应的帧数。
+     * 没到末尾时至少读出一帧，只读出整帧，可以少于 length。
+     * @param length 至多读多少字节，必须是帧大小的整数倍且至少容纳一帧，否则抛 IllegalArgumentException
+     * @return 实际读到的字节数，已在末尾时为 -1
+     */
+    int read(byte[] buffer, int offset, int length) throws IOException;
+
+    /** 总时长毫秒；帧率不是正数时返回 0 */
+    default long durationMs() {
+        return msForFrame(frameCount());
+    }
+
+    /** 帧号换算成毫秒；帧率不是正数时返回 0 */
+    default long msForFrame(long frame) {
+        float rate = format().getFrameRate();
+        if (rate <= 0) return 0;
+        return Math.round(frame * 1000.0 / rate);
+    }
+
+    /** 毫秒换算成帧号，越界钳制到 [0, {@link #frameCount()}]；帧率不是正数时返回 0 */
+    default long frameForMs(long ms) {
+        float rate = format().getFrameRate();
+        if (ms <= 0 || rate <= 0) return 0;
+        return Math.min(Math.round(ms * rate / 1000.0), frameCount());
+    }
+}

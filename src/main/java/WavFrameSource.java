@@ -1,12 +1,11 @@
 import javax.sound.sampled.AudioFormat;
-import java.io.Closeable;
 import java.io.EOFException;
 import java.io.File;
 import java.io.IOException;
 import java.io.RandomAccessFile;
 
 /**
- * WAV 帧源。
+ * WAV 帧源，{@link FrameSource} 的实现。
  * 解析 WAV（RIFF）头并按"帧"为单位读取线性 PCM 数据：整首音频不进内存，
  * 读取是顺序推进的光标，seek 直接换算成文件字节偏移跳转。
  *
@@ -14,12 +13,10 @@ import java.io.RandomAccessFile;
  * 且不同实现的 mark/reset 行为差异会拖累流式语义；头只有几十字节，自己读最可控。
  * 非 PCM（float、ADPCM 等）与坏文件在 open 时就被拒绝，交给上层走加载失败路径。
  *
- * 线程模型：自身不加锁。读取在播放线程、定位在命令线程，由引擎的锁保护。
- *
  * @author li1345825138
  * @date 10/12/2026
  */
-public final class WavFrameSource implements Closeable {
+public final class WavFrameSource implements FrameSource {
 
     private final RandomAccessFile file;
 
@@ -62,45 +59,23 @@ public final class WavFrameSource implements Closeable {
         }
     }
 
+    @Override
     public AudioFormat format() {
         return format;
     }
 
     /** data 块的总帧数 */
+    @Override
     public long frameCount() {
         return frames;
     }
 
-    /** 当前读取位置（帧号，从 0 起） */
+    @Override
     public long positionFrame() {
         return position;
     }
 
-    /** 总时长毫秒；帧率为 0（畸形文件）时返回 0 */
-    public long durationMs() {
-        return msForFrame(frames);
-    }
-
-    /** 帧号换算成毫秒；帧率为 0（畸形文件）时返回 0 */
-    public long msForFrame(long frame) {
-        float rate = format.getFrameRate();
-        if (rate <= 0) return 0;
-        return Math.round(frame * 1000.0 / rate);
-    }
-
-    /** 毫秒换算成帧号，越界钳制到 [0, frames] */
-    public long frameForMs(long ms) {
-        float rate = format.getFrameRate();
-        if (ms <= 0 || rate <= 0) return 0;
-        long frame = Math.round(ms * rate / 1000.0);
-        if (frame > frames) frame = frames;
-        return frame;
-    }
-
-    /**
-     * 把读取位置挪到指定帧，越界钳制到 [0, frames]。
-     * @param frame 目标帧号
-     */
+    @Override
     public void seekFrame(long frame) throws IOException {
         if (frame < 0) frame = 0;
         if (frame > frames) frame = frames;
@@ -108,11 +83,8 @@ public final class WavFrameSource implements Closeable {
         file.seek(dataOffset + frame * format.getFrameSize());
     }
 
-    /**
-     * 顺序读出至多 len 字节，len 必须是帧大小的整数倍且至少容纳一帧。
-     * 到达 data 末尾返回 -1（不足一帧的尾部残余按 EOF 处理）。
-     * @return 实际读到的字节数，EOF 时为 -1
-     */
+    /** {@inheritDoc} 不足一帧的尾部残余按末尾处理。 */
+    @Override
     public int read(byte[] buffer, int offset, int length) throws IOException {
         int frameSize = format.getFrameSize();
         if (length % frameSize != 0) {
