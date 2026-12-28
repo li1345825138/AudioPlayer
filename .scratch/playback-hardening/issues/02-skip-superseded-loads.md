@@ -16,7 +16,7 @@
 - [x] 没有被取代的启动：行为与现在相同
 - [x] 被跳过的曲目即使是打不开的文件，也不产生播放失败通知
 - [x] 对新断言做变异检查：把"装载前先看是否被取代"去掉，确认断言变红，再改回
-- [ ] 全部断言套件通过
+- [x] 全部断言套件通过
 
 ## Comments
 
@@ -48,3 +48,5 @@
 - 工单 10：`SupersededLoadTest` 里有自己的一份 `waitUntil` 和一个精简的通知记录类，与 `PlaybackSessionTest` 里的重复，留给工单 10 收拢。
 
 只在引擎替身上验证过，未在真实设备上验证；连按切歌实际快了多少没有测量。
+
+合入集成分支时没有新提交。`mvn clean package` 通过：FrameSourceTest 15、Mp3FrameIndexTest 257、Mp3FrameSourceTest 244（含真实 MP3 那一组，实际运行了）、MusicLibraryTest 30、PaintDifferentialTest 19、PlaybackModelTest 34、PlaybackSessionTest 147、SupersededLoadTest 29、WavFrameSourceTest 135，jar 自检 4 项，失败 0。没有重新比对预览图：本工单没有碰界面代码。
