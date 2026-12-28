@@ -8,8 +8,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
- * 流式播放引擎被用户打断时的断言：暂停与继续、跳转、回零、关闭。
- * 断言写进音频线的内容、进度读数与上报的事件。装配见 {@link EngineRig}，真实设备上的表现仍靠 Windows 验收清单。
+ * 流式播放引擎被用户打断时的断言：反复暂停与继续不丢不重、进度不累积偏差；暂停、回零、跳转与关闭都让播放线程退出，
+ * 也都不上报事件。跳转与回零之后写出的内容见 {@link StreamingEngineSeekTest}。
+ * 装配见 {@link EngineRig}，真实设备上的表现仍靠 Windows 验收清单。
  *
  * @author li1345825138
  * @date 12/28/2026
@@ -24,10 +25,6 @@ public class EngineInterruptionTest {
         for (EngineRig.Sample sample : List.of(EngineRig.Sample.wav(40_000), EngineRig.Sample.mp3(200))) {
             EngineRig.run("反复暂停与继续", sample, EngineInterruptionTest::pausesAndContinues);
             EngineRig.run("暂停落在写入之前", sample, EngineInterruptionTest::pausesJustBeforeWriting);
-            EngineRig.run("暂停中跳转", sample, rig -> seeks(rig, true));
-            EngineRig.run("播放中跳转", sample, rig -> seeks(rig, false));
-            EngineRig.run("暂停后回零再播", sample, rig -> rewinds(rig, true));
-            EngineRig.run("播放中回零再播", sample, rig -> rewinds(rig, false));
         }
         for (EngineRig.Sample sample : List.of(EngineRig.Sample.wav(12_000), EngineRig.Sample.mp3(60))) {
             staysSilentWhenInterrupted(sample);
@@ -108,57 +105,6 @@ public class EngineInterruptionTest {
         });
         // 停线之后才会等播放线程退出，而这一步之前没有别的限时等待
         while (pausing.isAlive() && pausing.getState() != Thread.State.TIMED_WAITING) Thread.onSpinWait();
-    }
-
-    /** 往后跳、往回跳、再往后跳，最后播到末尾 */
-    private static void seeks(EngineRig rig, boolean paused) throws Exception {
-        EngineRig.Sample sample = rig.sample;
-        long buffered = sample.frame(1000);
-        long step = sample.frame(300);
-        rig.playTo(sample.frame(700));
-        long target = 0;
-        for (long targetMs : new long[]{3200, 400, 1900}) {
-            if (paused) rig.engine.pause();
-            rig.engine.seek(targetMs);
-            target = sample.frame(targetMs);
-            Expect.equal(rig.positionMs(), targetMs, "跳转之后的进度");
-            long from = rig.line.getLongFramePosition();
-            if (paused) {
-                rig.expectPlayerExited("暂停中跳转之后");
-                Expect.equal(rig.line.writtenSinceFlush().length, 0, "暂停中跳转不出声");
-                rig.play();
-            }
-            rig.advanceTo(from + step);
-            Expect.equal(rig.positionMs(), sample.ms(target + step), "跳转之后再播一段的进度");
-            // 恰好领先一个缓冲：音频线里旧位置的内容若还在，就写不进这么多
-            EngineRig.expectSame(rig.line.writtenSinceFlush(), sample.between(target, target + step + buffered),
-                    "跳到 " + targetMs + " 毫秒之后写出的内容");
-        }
-        rig.playOut();
-        EngineRig.expectSame(rig.line.writtenSinceFlush(), sample.from(target), "从最后一次的目标位置写到末尾");
-        rig.closeAndExpect(1, 0);
-    }
-
-    /** 播到一半回零，再完整播两遍，两遍之间也回零 */
-    private static void rewinds(EngineRig rig, boolean paused) throws Exception {
-        EngineRig.Sample sample = rig.sample;
-        long step = sample.frame(300);
-        rig.playTo(sample.frame(700));
-        if (paused) rig.engine.pause();
-        for (int pass = 1; pass <= 2; pass++) {
-            rig.engine.rewind();
-            rig.expectPlayerExited("回零返回时");
-            Expect.equal(rig.positionMs(), 0L, "回零之后的进度");
-            Expect.equal(rig.line.writtenSinceFlush().length, 0, "回零之后不出声");
-
-            rig.playTo(rig.line.getLongFramePosition() + step);
-            Expect.equal(rig.positionMs(), sample.ms(step), "第 " + pass + " 遍再播一段的进度");
-            EngineRig.expectSame(rig.line.writtenSinceFlush(), sample.between(0, step + sample.frame(1000)),
-                    "第 " + pass + " 遍从第 0 帧开始");
-            rig.playOut();
-            EngineRig.expectSame(rig.line.writtenSinceFlush(), sample.pcm(), "第 " + pass + " 遍与帧源一致");
-        }
-        rig.closeAndExpect(2, 0);
     }
 
     /** 每一种打断，分别落在写到一半时与尾音里，都不上报任何事件 */

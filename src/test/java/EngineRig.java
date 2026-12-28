@@ -239,7 +239,7 @@ final class EngineRig implements AutoCloseable {
         }
 
         @Override
-        public void seekFrame(long frame) throws IOException {
+        public void seekFrame(long frame) {
             source.seekFrame(frame);
         }
 
