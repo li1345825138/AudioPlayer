@@ -140,7 +140,7 @@ public final class StreamingEngine implements AudioEngine {
                 line.start();
             } catch (Throwable t) {
                 // 出声失败必须留下痕迹：否则状态还停在原处，调用方以为一直在播
-                fail(t);
+                fail("出声失败", t);
                 throw t;
             }
             this.listener = listener;
@@ -277,7 +277,7 @@ public final class StreamingEngine implements AudioEngine {
                     Diag.log("播放循环已被要求停下，这个异常不上报", t);
                     return;
                 }
-                fail(t);
+                fail("播到中途失败", t);
                 reporting = listener;
             }
             reporting.failed(t);
@@ -383,8 +383,9 @@ public final class StreamingEngine implements AudioEngine {
         return (int) ((bytes / frameSize) * frameSize);
     }
 
-    private void fail(Throwable t) {
-        Diag.log("出声失败", t);
+    /** 这条引擎从此不能再用。what 是哪一种播放失败，只写进诊断日志 */
+    private void fail(String what, Throwable t) {
+        Diag.log(what, t);
         this.failed = true;
         this.halted = true;
         synchronized (lock) {
