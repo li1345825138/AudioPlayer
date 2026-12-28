@@ -264,8 +264,15 @@ public final class PlaybackSession {
             abandon(ticket, trackPath, new UserFacingException("The audio output is not available"));
             return;
         }
-        // 在命令线程上读一次总时长（与其它引擎操作同一根线程），收尾时就不必再去问引擎
-        long loadedDuration = created.progress().durationMs();
+        long loadedDuration;
+        try {
+            // 在命令线程上读一次总时长（与其它引擎操作同一根线程），收尾时就不必再去问引擎
+            loadedDuration = created.progress().durationMs();
+        } catch (Throwable t) {
+            Diag.log("装载后读不出总时长 " + trackPath, t);
+            abandon(ticket, trackPath, t);
+            return;
+        }
         synchronized (lock) {
             // 读时长期间可能已经换了曲目，那就别把这一首的写回去
             if (ticket == generation) knownDurationMs = loadedDuration;
@@ -331,7 +338,7 @@ public final class PlaybackSession {
     }
 
     /**
-     * 播放失败的收尾，四种情况都走这里（装载失败、引擎装载后不可用、出声失败、播到中途失败）：
+     * 播放失败的收尾，四种情况都走这里（装载失败、引擎装载后不可用或读不出总时长、出声失败、播到中途失败）：
      * 回到停止，并把原因报出去。手上那一条（如果有）已经不可用，当场放掉，下次播放重新装载。
      * 已被停止或切歌取代的那一次什么都不做：收尾早已由取代它的那个动作做过，用户也不关心它了。
      */

@@ -30,6 +30,7 @@ public class PlaybackSessionTest {
         stoppedLoadFailsSilently();
         switchedAwayLoadFailsSilently();
         unusableEngineEndsCleanly();
+        unreadableProgressAfterLoadEndsCleanly();
         playbackFailureEndsCleanly();
         resumeFailureIsReported();
         midplayFailureEndsCleanly();
@@ -201,6 +202,24 @@ public class PlaybackSessionTest {
         Expect.isTrue(Await.until(() -> engines.count() == 2 && engines.at(1).count("play") == 1),
                 "不可用的那一条不会被复用");
         Expect.equal(engines.at(0).count("close"), 1, "再播时不会重复关它");
+    }
+
+    /** 装载完成后、出声之前，会话读一次进度来取总时长。这里出了意外也要有提示，不能停在播放中 */
+    private static void unreadableProgressAfterLoadEndsCleanly() {
+        Expect.section("装载完成后读不出进度");
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        RecordedNotices recorder = new RecordedNotices();
+        PlaybackSession session = new PlaybackSession(engines, recorder);
+
+        engines.progressFailureNext = new IllegalStateException("Line went away");
+        session.play("a.wav");
+        Expect.isTrue(Await.until(() -> session.state() == PlaybackState.Stopped), "读不出进度要收尾为停止");
+        expectOneFailure(recorder, "a.wav", "The player ran into an unexpected error");
+        Expect.equal(engines.at(0).count("play"), 0, "不再去出声");
+        Expect.equal(engines.at(0).count("close"), 1, "这条引擎当场关掉，不留在手上");
+
+        session.play("a.wav");
+        Expect.isTrue(Await.until(() -> engines.count() == 2 && engines.at(1).count("play") == 1), "再播时重新装载并出声");
     }
 
     private static void playbackFailureEndsCleanly() {
