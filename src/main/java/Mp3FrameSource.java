@@ -33,9 +33,6 @@ public final class Mp3FrameSource implements FrameSource {
     /** 每个采样的字节数，解码库只交出 16 位的 */
     private static final int SAMPLE_BYTES = 2;
 
-    /** pcm 里还没有内容 */
-    private static final int NONE = -1;
-
     private final RandomAccessFile file;
 
     private final Mp3FrameIndex index;
@@ -43,11 +40,8 @@ public final class Mp3FrameSource implements FrameSource {
     /** 当前读取位置，单位：帧 */
     private long position;
 
-    /** 最近解出的那个 MP3 帧的 PCM，恰好一个 MP3 帧那么长 */
+    /** decoding 刚解完的那个 MP3 帧的 PCM，恰好一个 MP3 帧那么长。decoding 为 null 时内容不能用 */
     private final byte[] pcm;
-
-    /** pcm 里装的是第几个 MP3 帧，从 0 起 */
-    private int decoded = NONE;
 
     /** 正在进行的顺序解码。null 表示下次读取要从 position 重新起解：刚打开、刚跳转过，或者上次读盘失败 */
     private Decoding decoding;
@@ -93,7 +87,6 @@ public final class Mp3FrameSource implements FrameSource {
     public void seekFrame(long frame) {
         position = Math.clamp(frame, 0, frameCount());
         decoding = null;
-        decoded = NONE;
     }
 
     /** {@inheritDoc} 读盘失败时读取位置不动，之后可以重试。 */
@@ -125,26 +118,25 @@ public final class Mp3FrameSource implements FrameSource {
 
     /** 让 pcm 里装着指定的 MP3 帧，坏的换成等长的静音 */
     private void ensureDecoded(int mp3Frame) throws IOException {
-        if (mp3Frame == decoded) return;
-        decoded = NONE;
+        Decoding current = decoding;
+        if (current != null && current.next == mp3Frame + 1) return;     // 刚解完的就是它
+        decoding = null;        // 解好了再放回去。断在半途就留着 null，再读时要重新起解
         try {
-            if (decoding == null) {
-                decoding = new Decoding(index.leadInStart(mp3Frame));
+            if (current == null) {
+                current = new Decoding(index.leadInStart(mp3Frame));
                 // 预热：解出来的都丢掉。主数据不全的 MP3 帧这时解不出来是正常的，不算坏
-                while (decoding.next < mp3Frame) decoding.decodeNext(pcm);
+                while (current.next < mp3Frame) current.decodeNext(pcm);
             }
-            Outcome outcome = decoding.decodeNext(pcm);
+            Outcome outcome = current.decodeNext(pcm);
             if (outcome.isBad()) {
                 Arrays.fill(pcm, (byte) 0);
                 Diag.log("坏的 MP3 帧，用静音顶替：第 " + mp3Frame + " 个 MP3 帧（文件偏移 " + index.offsetOf(mp3Frame) + "）" + outcome.damage);
             }
-            decoded = mp3Frame;
+            decoding = current;
         } catch (LinkageError e) {
             // 只会是 jar 不完整。当成坏的 MP3 帧的话整首都是静音，漏出去则播放线程无声无息地结束
             Diag.log("解码库加载不了", e);
             throw new UnplayableTrackException("The MP3 decoder could not be loaded");
-        } finally {
-            if (decoded == NONE) decoding = null;        // 断在半途，再读时要重新起解
         }
     }
 
