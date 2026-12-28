@@ -255,7 +255,7 @@ public class PlaybackSessionTest {
     }
 
     private static void midplayFailureEndsCleanly() {
-        Expect.section("播到中途出错停下");
+        Expect.section("播到中途失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         Recorder recorder = new Recorder();
         PlaybackSession session = new PlaybackSession(engines, recorder);
@@ -278,9 +278,9 @@ public class PlaybackSessionTest {
                 "再播时重新装载，不复用坏掉的那一条");
     }
 
-    /** 出错与暂停撞在一起：暂停不取代这一首，瞒着不报的话界面会停在一条已经坏掉的引擎上 */
+    /** 失败与暂停撞在一起：暂停不取代这一首，瞒着不报的话界面会停在一条已经坏掉的引擎上 */
     private static void midplayFailureWhilePausedIsReported() {
-        Expect.section("刚暂停就报到的出错停下");
+        Expect.section("刚暂停就报到的中途失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         Recorder recorder = new Recorder();
         PlaybackSession session = new PlaybackSession(engines, recorder);
@@ -295,9 +295,9 @@ public class PlaybackSessionTest {
         expectOneFailure(recorder, "a.wav", "The disk could not be read");
     }
 
-    /** 引擎在自己的线程上报出错，用户可能刚好抢先一步按了停止 */
+    /** 引擎在自己的线程上报失败，用户可能刚好抢先一步按了停止 */
     private static void midplayFailureAfterStopIsSilent() {
-        Expect.section("停止之后才报到的出错停下");
+        Expect.section("停止之后才报到的中途失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         Recorder recorder = new Recorder();
         PlaybackSession session = new PlaybackSession(engines, recorder);
@@ -315,7 +315,7 @@ public class PlaybackSessionTest {
 
     /** 同上，抢先一步的是切歌 */
     private static void midplayFailureOfTheOldTrackIsSilent() {
-        Expect.section("切歌之后才报到的出错停下");
+        Expect.section("切歌之后才报到的中途失败");
         FakeEngine.Factory engines = new FakeEngine.Factory();
         Recorder recorder = new Recorder();
         PlaybackSession session = new PlaybackSession(engines, recorder);

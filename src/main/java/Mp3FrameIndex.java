@@ -8,7 +8,7 @@ import java.util.Objects;
 
 /**
  * MP3 帧索引：一个 MP3 文件里有什么、在哪里。
- * 把整个文件的 MP3 帧头扫一遍，只读帧头、不解码，得出音频格式、总帧数、总时长，
+ * 把整个文件的 MP3 帧头扫一遍，不解码，得出音频格式、总帧数、总时长，
  * 以及每个 MP3 帧的位置与长度。时长由 MP3 帧数得出而不是由码率估算，所以可变码率同样准确。
  *
  * 「帧」指 PCM 采样帧，MP3 的压缩单位一律写作「MP3 帧」。
@@ -34,7 +34,7 @@ public final class Mp3FrameIndex {
     private final BitSet mismatched;
 
     private Mp3FrameIndex(Header first, long[] offsets, short[] lengths, BitSet mismatched) {
-        // 解码器交出的是 16 位有符号小端 PCM，采样率与声道数随文件
+        // 解码库交出的是 16 位有符号小端 PCM，采样率与声道数随文件
         this.format = new AudioFormat(first.sampleRate, 16, first.channels, true, false);
         this.framesPerMp3Frame = first.frames();
         this.offsets = offsets;
@@ -81,7 +81,7 @@ public final class Mp3FrameIndex {
     }
 
     /**
-     * 某个 MP3 帧在文件里的字节偏移，指向它的帧头。
+     * 某个 MP3 帧在文件里的字节偏移，指向它的 MP3 帧头。
      * @param mp3Frame MP3 帧的序号，从 0 起
      */
     public long offsetOf(int mp3Frame) {
@@ -89,7 +89,7 @@ public final class Mp3FrameIndex {
     }
 
     /**
-     * 某个 MP3 帧的字节数，含帧头。
+     * 某个 MP3 帧的字节数，含 MP3 帧头。
      * @param mp3Frame MP3 帧的序号，从 0 起
      */
     public int lengthOf(int mp3Frame) {
@@ -98,7 +98,7 @@ public final class Mp3FrameIndex {
 
     /**
      * 某个 MP3 帧的采样率与声道数是否与 {@link #format()} 一致。
-     * 不一致的仍占着索引里的位置、计入总帧数，但解出来的 PCM 不能用，要按坏帧处理。
+     * 不一致的仍占着索引里的位置、计入总帧数，但解出来的 PCM 不能用，要当成坏的 MP3 帧处理。
      * @param mp3Frame MP3 帧的序号，从 0 起
      */
     public boolean matchesFormat(int mp3Frame) {
@@ -122,7 +122,7 @@ public final class Mp3FrameIndex {
         private static final int WINDOW_BYTES = 64 * 1024;
 
         /**
-         * 第一个同步点之后还要有几个格式一致的帧头才算数。它决定整个文件的格式与去留，所以比之后的
+         * 第一个同步点之后还要有几个格式一致的 MP3 帧头才算数。它决定整个文件的格式与去留，所以比之后的
          * 重新同步要得多：实测 WAV 的 PCM 数据里，碰巧对上一个的每首有零到两处，对上两个的没有。
          */
         private static final int FIRST_SYNC_HEADERS = 3;
@@ -167,7 +167,7 @@ public final class Mp3FrameIndex {
             Header previous = null;     // 恰好在 position 处结束的那个 MP3 帧；正在重新同步时为 null
             while (position + Header.BYTES <= end) {
                 Header header = Header.parse(intAt(position));
-                // 已经有音频之后，不受支持的帧头与非法帧头一样跳过；在那之前要认出来，好说明拒绝的原因
+                // 已经有音频之后，不受支持的与非法的 MP3 帧头一样跳过；在那之前要认出来，好说明拒绝的原因
                 boolean real = header != null && (first == null || header.supported())
                         && (header.freeFormat() ? isFreeFormatStream(position, header)
                                                 : isReal(position, header, first, previous));
@@ -177,7 +177,7 @@ public final class Mp3FrameIndex {
                     continue;
                 }
                 if (first == null) rejectUnsupported(header);
-                // 只有开头的头帧不算音频；曲目中间不会有，不必逐个去查
+                // 只有开头那个只装元数据的 MP3 帧不算音频；曲目中间不会有，不必逐个去查
                 if (first != null || !isMetadataOnly(position, header)) {
                     if (first == null) first = header;
                     if (!header.sameFormat(first)) mismatched.set(count);
@@ -191,9 +191,9 @@ public final class Mp3FrameIndex {
         }
 
         /**
-         * position 处的帧头是真的，还是主数据或垃圾数据里碰巧长得像。
+         * position 处的 MP3 帧头是真的，还是主数据或垃圾数据里碰巧长得像。
          * 接在上一个 MP3 帧之后且格式相同就算数；否则它是一个新的同步点，
-         * 按帧长推出的下一个位置上还得有格式一致的帧头来印证。
+         * 按它的长度推出的下一个位置上还得有格式一致的 MP3 帧头来印证。
          * @param first 第一个音频 MP3 帧，还没找到时为 null
          * @param previous 恰好在 position 处结束的那个 MP3 帧，没有时为 null
          */
@@ -209,7 +209,7 @@ public final class Mp3FrameIndex {
 
         /**
          * position 处是不是一段自由格式码流的开头。
-         * 自由格式的帧长不写在帧头里，只能由间距得出，所以把可能的帧长逐个试过去。
+         * 自由格式的 MP3 帧有多长不写在 MP3 帧头里，只能由间距得出，所以把可能的长度逐个试过去。
          * 这一步必须在向后重新同步之前做，否则会在它的主数据里找出一堆假的 MP3 帧。
          */
         private boolean isFreeFormatStream(long position, Header header) throws IOException {
@@ -222,7 +222,7 @@ public final class Mp3FrameIndex {
         }
 
         /**
-         * 从 position 处的帧头按帧长往后走，接下来 needed 个位置上是不是都有格式一致的帧头。
+         * 从 position 处的 MP3 帧头按长度往后走，接下来 needed 个位置上是不是都有格式一致的 MP3 帧头。
          * 提前走到音频区末尾也算，否则短文件和最后一个 MP3 帧永远得不到印证。
          * @param length position 处这个 MP3 帧的字节数
          */
@@ -232,7 +232,7 @@ public final class Mp3FrameIndex {
                 if (position + Header.BYTES > end) return true;
                 Header next = Header.parse(intAt(position));
                 if (next == null || !next.sameFormat(header) || next.freeFormat() != header.freeFormat()) return false;
-                // 自由格式各帧等长，只有填充位会让长度差 1 字节
+                // 自由格式的各个 MP3 帧等长，只有填充位会让长度差 1 字节
                 length = next.freeFormat() ? length - header.padding() + next.padding() : next.length();
                 header = next;
             }
@@ -240,8 +240,8 @@ public final class Mp3FrameIndex {
         }
 
         /**
-         * 是不是只装元数据的头帧：Xing / Info 的标记紧跟在边信息之后，VBRI 的固定在帧头之后 32 字节处。
-         * 这种帧本身是合法的静音 MP3 帧，算进去会让曲目开头多出一段静音、总时长偏长。
+         * 是不是只装元数据的 MP3 帧：Xing / Info 的标记紧跟在边信息之后，VBRI 的固定在 MP3 帧头之后 32 字节处。
+         * 它本身是合法的静音 MP3 帧，算进去会让曲目开头多出一段静音、总时长偏长。
          */
         private boolean isMetadataOnly(long position, Header header) throws IOException {
             int xing = Header.BYTES + header.sideInfoLength();
@@ -262,12 +262,12 @@ public final class Mp3FrameIndex {
             if (header.freeFormat()) throw new UnplayableTrackException("Free-format MP3 is not supported");
         }
 
-        /** 开头的 ID3v2 标签之后的位置，没有标签时为 0。可以连着有几个。标签里可以有封面图，不能在里面找帧头 */
+        /** 开头的 ID3v2 标签之后的位置，没有标签时为 0。可以连着有几个。标签里可以有封面图，不能在里面找 MP3 帧头 */
         private long skipId3v2() throws IOException {
             long position = 0;
             while (position + ID3V2_HEADER_BYTES <= end && intAt(position) >>> 8 == ID3) {
                 // 长度字段每字节只用低 7 位，不含标签头。标签尾也不在内，但那 10 字节里不会有 0xFF，
-                // 找第一个帧头时自然就跨过去了
+                // 找第一个 MP3 帧头时自然就跨过去了
                 int size = intAt(position + 6);
                 int body = (size >>> 24 & 0x7F) << 21 | (size >>> 16 & 0x7F) << 14
                         | (size >>> 8 & 0x7F) << 7 | size & 0x7F;
@@ -300,17 +300,17 @@ public final class Mp3FrameIndex {
         }
     }
 
-    // ================= 帧头 =================
+    // ================= MP3 帧头 =================
 
     /**
-     * 一个帧头里与索引有关的字段。Layer I / II 也认得出来，好给出准确的拒绝原因。
+     * 一个 MP3 帧头里与索引有关的字段。Layer I / II 的也认得出来，好给出准确的拒绝原因。
      * @param kbps 码率，0 表示自由格式
      */
     private record Header(boolean mpeg1, int layer, int sampleRate, int channels, int kbps, boolean padded) {
 
         static final int BYTES = 4;
 
-        /** 码率表（kbps），第一维是 Layer，第二维是帧头里的码率字段；字段为 15 非法，不在表里 */
+        /** 码率表（kbps），第一维是 Layer，第二维是 MP3 帧头里的码率字段；字段为 15 非法，不在表里 */
         private static final int[][] KBPS_MPEG1 = {
                 {0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448},
                 {0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384},
@@ -325,7 +325,7 @@ public final class Mp3FrameIndex {
         /** MPEG-1 的采样率；MPEG-2 是它的一半，MPEG-2.5 是四分之一 */
         private static final int[] SAMPLE_RATES = {44100, 48000, 32000};
 
-        /** 按帧头解释 4 个字节，任何一个字段取了非法值就返回 null */
+        /** 按 MP3 帧头解释 4 个字节，任何一个字段取了非法值就返回 null */
         static Header parse(int bits) {
             if (bits >>> 21 != 0x7FF) return null;      // 11 位同步位
             int version = bits >>> 19 & 3;              // 0 = MPEG-2.5，1 = 保留，2 = MPEG-2，3 = MPEG-1
@@ -375,12 +375,12 @@ public final class Mp3FrameIndex {
             return layer == 1 ? 4 : 1;
         }
 
-        /** 字节数，含帧头。自由格式的长度不写在帧头里，不能用它 */
+        /** 字节数，含 MP3 帧头。自由格式的长度不写在 MP3 帧头里，不能用它 */
         int length() {
             return bytesAt(kbps) + padding();
         }
 
-        /** 某个码率下不含填充的字节数：frames() 个采样的时长按码率折成字节，向下取整，Layer I 取整到 4 字节 */
+        /** 某个码率下不含填充的字节数：frames() 帧的时长按码率折成字节，向下取整，Layer I 取整到 4 字节 */
         int bytesAt(int kbps) {
             int bytes = frames() / 8 * kbps * 1000 / sampleRate;
             return layer == 1 ? bytes & ~3 : bytes;

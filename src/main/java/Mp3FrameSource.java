@@ -19,9 +19,9 @@ import java.util.Arrays;
  * 文件里有什么、在哪里由 {@link Mp3FrameIndex} 说了算，这里负责把那些 MP3 帧逐个解成 PCM：
  * 整首音频不进内存，手上只有最近解出的那一个 MP3 帧。
  *
- * 索引里的每个 MP3 帧都恰好产出 {@link Mp3FrameIndex#framesPerMp3Frame()} 帧，解不出来的（坏帧）用等长的
- * 静音顶替，所以读出的总帧数总与索引一致。只有主数据损坏的，解码库认不出来，会解成一段杂音。
- * 读盘失败不是坏帧，照常抛 IOException。
+ * 索引里的每个 MP3 帧都恰好产出 {@link Mp3FrameIndex#framesPerMp3Frame()} 帧，坏的 MP3 帧（解不出来的）
+ * 用等长的静音顶替，所以读出的总帧数总与索引一致。只有主数据损坏的，解码库认不出来，会解成一段杂音。
+ * 读盘失败不算坏的 MP3 帧，照常抛 IOException。
  *
  * 首尾的编码器填充不裁剪，不解析 LAME 标签。
  *
@@ -35,7 +35,7 @@ public final class Mp3FrameSource implements FrameSource {
 
     private static final int HEADER_BYTES = 4;
 
-    /** 帧头之后可以有 2 字节 CRC。一律按有来算：跳转时最多多退几个 MP3 帧，省得为了知道有没有再去读帧头 */
+    /** MP3 帧头之后可以有 2 字节 CRC。一律按有来算：跳转时最多多退几个 MP3 帧，省得为了知道有没有再去读 MP3 帧头 */
     private static final int CRC_BYTES = 2;
 
     /** pcm 里还没有内容 */
@@ -64,7 +64,7 @@ public final class Mp3FrameSource implements FrameSource {
     }
 
     /**
-     * 打开 MP3 文件并建立索引。只读帧头、不解码，耗时与文件大小成正比，几 MB 的文件是毫秒级。
+     * 打开 MP3 文件并建立索引。只读 MP3 帧头、不解码，耗时与文件大小成正比，几 MB 的文件是毫秒级。
      * @param file MP3 文件
      * @return 帧源，读取位置在第 0 帧
      * @throws IOException 文件里没有 MP3 音频，或者是不受支持的格式
@@ -133,24 +133,24 @@ public final class Mp3FrameSource implements FrameSource {
         file.close();
     }
 
-    /** 让 pcm 里装着指定的 MP3 帧，坏帧换成等长的静音 */
+    /** 让 pcm 里装着指定的 MP3 帧，坏的换成等长的静音 */
     private void load(int mp3Frame) throws IOException {
         if (mp3Frame == loaded) return;
         loaded = NONE;
         try {
             if (decoding == null) {
                 decoding = new Decoding(leadInStart(mp3Frame));
-                // 预热：解出来的都丢掉。主数据不全的 MP3 帧这时解不出来是正常的，不算坏帧
+                // 预热：解出来的都丢掉。主数据不全的 MP3 帧这时解不出来是正常的，不算坏
                 while (decoding.next < mp3Frame) decoding.decodeNext(pcm);
             }
             String problem = decoding.decodeNext(pcm);
             if (problem != null) {
                 Arrays.fill(pcm, (byte) 0);
-                Diag.log("坏帧，用静音顶替：第 " + mp3Frame + " 个 MP3 帧（文件偏移 " + index.offsetOf(mp3Frame) + "）" + problem);
+                Diag.log("坏的 MP3 帧，用静音顶替：第 " + mp3Frame + " 个 MP3 帧（文件偏移 " + index.offsetOf(mp3Frame) + "）" + problem);
             }
             loaded = mp3Frame;
         } catch (LinkageError e) {
-            // 只会是 jar 不完整。当成坏帧的话整首都是静音，漏出去则播放线程无声无息地结束
+            // 只会是 jar 不完整。当成坏的 MP3 帧的话整首都是静音，漏出去则播放线程无声无息地结束
             Diag.log("解码库加载不了", e);
             throw new UnplayableTrackException("The MP3 decoder could not be loaded");
         } finally {
@@ -207,14 +207,14 @@ public final class Mp3FrameSource implements FrameSource {
         /**
          * 解出下一个 MP3 帧，把 PCM 写进 out。
          * @param out 恰好容纳一个 MP3 帧的 PCM
-         * @return 坏帧的原因，这时 out 的内容不能用；正常时为 null
+         * @return 这个 MP3 帧坏在哪里，这时 out 的内容不能用；正常时为 null
          */
         String decodeNext(byte[] out) throws IOException {
             int mp3Frame = next++;
             if (!index.matchesFormat(mp3Frame)) return "采样率或声道数与曲目不一致";
             String problem = decodeAt(nextStart, out);
             nextStart += index.lengthOf(mp3Frame);
-            // 读盘失败不是坏帧。解码库会把它包进自己的异常，创建时遇到的还会直接吞掉，所以以喂数据这一侧记下的为准
+            // 读盘失败不算坏的 MP3 帧。解码库会把它包进自己的异常，创建时遇到的还会直接吞掉，所以以喂数据这一侧记下的为准
             if (problem != null && input.failure != null) throw input.failure;
             return problem;
         }
@@ -224,7 +224,7 @@ public final class Mp3FrameSource implements FrameSource {
             try {
                 if (pending == null) pending = stream.readFrame();
                 // 解码库会跳过流开头带 Xing / Info 标记的 MP3 帧。曲目是几个文件拼起来的、又恰好从中间那个
-                // 头帧起解时就会碰到；拿下一个来顶替的话，之后的内容会全部错位
+                // 只装元数据的 MP3 帧起解时就会碰到；拿下一个来顶替的话，之后的内容会全部错位
                 if (pending == null || startOf(pending) != start) return "解码库没有交出它";
             } catch (BitstreamException | RuntimeException e) {
                 stream.closeFrame();
@@ -246,7 +246,7 @@ public final class Mp3FrameSource implements FrameSource {
             }
         }
 
-        /** 刚读出的 MP3 帧在 input 里的起点。解码库只给出它的末尾，framesize 不含帧头 */
+        /** 刚读出的 MP3 帧在 input 里的起点。解码库只给出它的末尾，framesize 不含 MP3 帧头 */
         private long startOf(Header header) {
             return stream.position() - header.framesize - HEADER_BYTES;
         }

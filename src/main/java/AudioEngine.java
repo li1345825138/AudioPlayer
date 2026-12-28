@@ -6,7 +6,7 @@
  *
  * 调用方与实现方共同要守的两条约定：
  * - 所有方法都不得在 EDT 上做耗时操作；{@link #pause()} 与 {@link #close()} 会等音频线停稳。
- * - {@link Listener} 只在引擎**自己**停下来时报：播完报 {@link Listener#finished()}，出错报
+ * - {@link Listener} 只在引擎**自己**停下来时报：播完报 {@link Listener#finished()}，播到中途失败报
  *   {@link Listener#failed(Throwable)}，同一次停下只报其中一条。由 {@link #pause()} / {@link #close()} /
  *   {@link #rewind()} 引起的停止两条都不报，由实现自己把住。
  *
@@ -23,7 +23,7 @@ public interface AudioEngine {
 
         /**
          * 播到中途无法继续，停下了（例如读盘失败）。报出来时 {@link #isUsable()} 已经是 false。
-         * @param cause 出了什么错。异常信息就是失败原因，会原样显示给用户，与装载失败同一条约定
+         * @param cause 失败的原因。异常信息会原样显示给用户，与装载失败同一条约定
          */
         void failed(Throwable cause);
     }
