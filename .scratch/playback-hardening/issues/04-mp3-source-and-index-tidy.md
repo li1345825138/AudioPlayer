@@ -11,7 +11,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] MP3 帧源里可推导的那份状态及其哨兵值已删除，命中"下一个要解的正好接着上一个"的判断改由解码进度得出
 - [x] MP3 帧索引里"这个 MP3 帧头算不算数"的条件只在一处

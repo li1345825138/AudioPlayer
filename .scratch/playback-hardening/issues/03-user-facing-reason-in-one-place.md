@@ -15,7 +15,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 播放会话取原因的那一处是唯一决定"给用户显示什么"的地方
 - [x] 程序自己给出的原因原样出现在播放失败通知里；上面列出的各种具体原因文字与改动前逐字相同

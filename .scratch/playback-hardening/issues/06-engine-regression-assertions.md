@@ -8,7 +8,7 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Repeat：循环若干遍，写进替身的内容恰好是帧源内容的整数遍；取消 Repeat 后本轮播完，"自己播完"恰好上报一次
 - [x] 零长度曲目开着 Repeat：不空转（帧源被读取的次数有上限），"自己播完"恰好上报一次

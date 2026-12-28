@@ -8,7 +8,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 一次启动在排到装载之前已经被停止或切歌取代：不向引擎工厂请求装载（看测试替身工厂记录的请求）
 - [x] 连续切歌若干次、每次都在前一次装载开始之前：只有最后一次被装载并出声

@@ -1,6 +1,6 @@
 # 规格：播放引擎加固与清理（MP3 播放支持的后续）
 
-Status: ready-for-agent
+Status: ready-for-human
 
 - 日期：2026-12-28
 - 来源：对分支 `feat/mp3-playback` 相对 `master` 的全部改动做的一次四角度质量审查（复用、简化、效率、修复深度）。前一份规格是 `.scratch/mp3-playback/spec.md`，本规格在它已实现的基础上继续，仍在同一条集成分支上做。

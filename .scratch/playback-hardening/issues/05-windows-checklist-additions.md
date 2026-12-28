@@ -6,7 +6,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] 新增一项：播放途中让输出设备失效（写明在 Windows 上怎么做到，例如停用或拔掉正在使用的输出设备），预期弹出播放失败提示并回到停止，曲目仍被选中，程序不退出
 - [x] 新增一项：开着 Repeat 时做同样的事，预期同样弹出提示并回到停止，界面不会一直停在播放中
