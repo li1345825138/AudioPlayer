@@ -131,6 +131,8 @@ public class EngineInterruptionTest {
                 rig.playTo(at);
                 rig.engine.pause();
                 interrupt.accept(rig.engine);
+                Expect.isFalse(rig.line.started(), "暂停中" + name + "不会又出声，音频线仍停着");
+                rig.expectPlayerExited("暂停中" + name + "返回时");
                 rig.closeAndExpect(0, 0);
             });
         }));
