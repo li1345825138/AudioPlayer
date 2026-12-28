@@ -42,7 +42,7 @@
 
 - 自动化断言：会话开着 Repeat 时收到播完，回到停止、取消 Repeat、不算播放失败。会话这一侧本来就对，断言写下时即为绿；把会话改成"开着 Repeat 就不理播完"，红 3 条。0 帧 WAV 的总帧数是 0、一读就到末尾，`WavFrameSourceTest` 的「空 data」已有断言。
 - 播放循环本身没有自动化断言，因为它要一条输出音频线。把音频线变成可注入的就能测，但 ADR `2026-11-20-streaming-engine-behind-the-seam.md` 决定不开这道口子，本单没有推翻它。
-- 用临时程序（没有进仓库）驱动真实的 `StreamingEngine`、`WavFrameSource` 与 `PlaybackSession`，只把输出音频线换成代理对象：
+- 用临时程序（没有进仓库）驱动真实的 `StreamingEngine`、`WavFrameSource` 与 `PlaybackSession`，只把输出音频线换成代理对象（在合入工单 11 之前跑的，曲目都是 WAV）：
 
 | 场景 | 修正前 | 修正后 |
 | --- | --- | --- |
@@ -56,7 +56,7 @@
 
 **完整构建**
 
-合入集成分支时没有新提交。`mvn clean package` 全部通过：PlaybackSessionTest 147（原 128），FrameSourceTest 15、Mp3FrameIndexTest 257、MusicLibraryTest 30、PaintDifferentialTest 19、PlaybackModelTest 34、WavFrameSourceTest 123，jar 自检 4 项，失败 0。
+合入集成分支（带进了工单 11 的 MP3 帧源，没有冲突，播放循环未受影响）之后，`mvn clean package` 全部通过：PlaybackSessionTest 147（原 128），FrameSourceTest 15、Mp3FrameIndexTest 257、Mp3FrameSourceTest 237、MusicLibraryTest 30、PaintDifferentialTest 19、PlaybackModelTest 34、WavFrameSourceTest 123，jar 自检 4 项，失败 0。
 
 **范围外的发现，没有改**
 
