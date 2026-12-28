@@ -21,23 +21,36 @@ final class PanelProbe {
 
     /** 在临时目录里造一批只有文件名的曲目：绘制路径不会去读这些文件，也免得弹出"没有音乐文件"的警告 */
     static Path createLibrary(String... tracks) throws IOException {
+        return createLibraryOfFiles(wavFiles(tracks));
+    }
+
+    static void deleteLibrary(Path dir, String... tracks) {
+        deleteLibraryOfFiles(dir, wavFiles(tracks));
+    }
+
+    /** 同上，但给的是完整文件名，扩展名由调用方决定 */
+    static Path createLibraryOfFiles(String... fileNames) throws IOException {
         Path dir = Files.createTempDirectory("audioplayer-songs");
-        for (String track : tracks) {
-            Files.createFile(dir.resolve(track + ".wav"));
+        for (String fileName : fileNames) {
+            Files.createFile(dir.resolve(fileName));
         }
         return dir;
     }
 
-    static void deleteLibrary(Path dir, String... tracks) {
+    static void deleteLibraryOfFiles(Path dir, String... fileNames) {
         if (dir == null) return;
         try {
-            for (String track : tracks) {
-                Files.deleteIfExists(dir.resolve(track + ".wav"));
+            for (String fileName : fileNames) {
+                Files.deleteIfExists(dir.resolve(fileName));
             }
             Files.deleteIfExists(dir);
         } catch (IOException ignored) {
             // 临时目录删不掉不影响结论
         }
+    }
+
+    private static String[] wavFiles(String... tracks) {
+        return Arrays.stream(tracks).map(track -> track + ".wav").toArray(String[]::new);
     }
 
     /** 把模型状态同步到界面，等价于面板内部的状态刷新路径 */
