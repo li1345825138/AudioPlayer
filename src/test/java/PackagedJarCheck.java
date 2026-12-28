@@ -21,13 +21,7 @@ public final class PackagedJarCheck {
     public static void main(String[] args) throws Exception {
         Expect.section("静音 MP3 帧");
 
-        // MPEG-1 Layer III，44100 Hz，128 kbps，双声道；帧头之后全零就是静音
-        byte[] mp3Frame = new byte[417];
-        mp3Frame[0] = (byte) 0xFF;
-        mp3Frame[1] = (byte) 0xFB;
-        mp3Frame[2] = (byte) 0x90;
-
-        Bitstream stream = new Bitstream(new ByteArrayInputStream(mp3Frame));
+        Bitstream stream = new Bitstream(new ByteArrayInputStream(SilentMp3.frame(44100, 2, 128)));
         Header header = stream.readFrame();
         // 只创建解码器不够：查表资源到第一次解码时才从类路径读入
         SampleBuffer pcm = (SampleBuffer) new Decoder().decodeFrame(header, stream);

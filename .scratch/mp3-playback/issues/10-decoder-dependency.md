@@ -48,7 +48,7 @@
 - 库里有而最终 jar 里没有的条目只有 `module-info.class`；库的清单没有合并，清单是本项目自己的，`Main-Class: AudioPlayerGUI`。
 - 许可证：`META-INF/licenses/jlayer-LGPL-2.1.txt`，与库源码仓库 1.0.7 标签的 `LICENSE.txt` 逐字节相同；另有 `jlayer-NOTICE.txt`。
 - 其余都是本项目的生产 class，没有测试类与工具类，没有重复条目。
-- 体积从 62579 字节变为 228069 字节。
+- 体积从 62579 字节变为 228069 字节（同一份生产代码，只差解码库与许可证文件）。
 
 解码库的条目（class 省去扩展名）：
 
@@ -68,7 +68,7 @@ META-INF/maven/net.javazoom/jlayer/pom.properties
 
 **其它验证**
 
-- 断言套件 6 个全部通过：FrameSourceTest 15、MusicLibraryTest 30、PaintDifferentialTest 19、PlaybackModelTest 34、PlaybackSessionTest 68、WavFrameSourceTest 118。
+- 合入集成分支（含工单 05、08）之后完整重建，断言套件 7 个全部通过：FrameSourceTest 15、Mp3FrameIndexTest 257、MusicLibraryTest 30、PaintDifferentialTest 19、PlaybackModelTest 34、PlaybackSessionTest 101、WavFrameSourceTest 118。此时 jar 为 236351 字节，比上面多出的部分来自那两张工单的 class。
 - 不带 `clean` 再构建一次也正常，没有重复合并。
 - 解码库下载到 `.m2/repository/com/github/umjammer/jlayer/1.0.7/`，SHA-256 与工单 01 实测的那份相同。首次构建前与历次构建后比对 `~/.m2` 全部文件的路径、大小、修改时间，没有差异。
 - 把 jar 单独复制到空目录启动，10 秒内没有退出或报错，并创建了 `songs/`。没有验证出声（本机没有音频设备）。
