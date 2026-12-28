@@ -129,7 +129,7 @@ public final class Mp3FrameSource implements FrameSource {
             }
             decoding = current;
         } catch (LinkageError e) {
-            // 只会是 jar 不完整。当成坏的 MP3 帧的话整首都是静音，漏出去则播放线程无声无息地结束
+            // 只会是 jar 不完整。当成坏的 MP3 帧的话整首都是静音，漏出去则用户只会看到一句通用的说明
             Diag.log("解码库加载不了", e);
             throw new UserFacingException("The MP3 decoder could not be loaded");
         }

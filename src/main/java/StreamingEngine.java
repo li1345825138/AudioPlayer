@@ -55,7 +55,7 @@ public final class StreamingEngine implements AudioEngine {
     // 音频线是否已经关闭，用来让关闭动作可重复调用
     private volatile boolean closed;
 
-    // 出声本身失败了。等待方靠它判定"再等也不会有声音"
+    // 出声失败或播到中途失败过，这条引擎不能再用
     private volatile boolean failed;
 
     // 按帧读取的数据源，读取与跳转只在 lock 之后动
