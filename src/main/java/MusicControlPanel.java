@@ -160,6 +160,11 @@ public class MusicControlPanel extends JPanel {
         return musicPath + track + TRACK_EXTENSION;
     }
 
+    /** 曲目文件路径换回曲目名，{@link #trackPath} 的反向 */
+    private String trackName(String trackPath) {
+        return trackPath.substring(musicPath.length(), trackPath.length() - TRACK_EXTENSION.length());
+    }
+
     /**
      * Set up all Component on Panel
      */
@@ -461,6 +466,17 @@ public class MusicControlPanel extends JPanel {
                 renderProgress();
             });
         }
+
+        @Override
+        public void playbackFailed(String trackPath, String reason) {
+            // 回到停止那条通知先排进了队列，所以弹框出现时界面已经是停止态，曲目仍选中
+            SwingUtilities.invokeLater(() -> warnPlaybackFailed(trackName(trackPath), reason));
+        }
+    }
+
+    private void warnPlaybackFailed(String track, String reason) {
+        JOptionPane.showMessageDialog(this, "Cannot play \"" + track + "\"\n" + reason,
+                "Warning", JOptionPane.WARNING_MESSAGE);
     }
 
     /** 刷新曲库：重新扫描 songs/ 目录 */

@@ -33,8 +33,12 @@ public class PlaybackSessionTest {
         supersededLoadClosesItsOwnEngine();
         stopDuringLoadForgetsTheOldDuration();
         loadFailureEndsCleanly();
+        stoppedLoadFailsSilently();
+        switchedAwayLoadFailsSilently();
         unusableEngineEndsCleanly();
         playbackFailureEndsCleanly();
+        resumeFailureIsReported();
+        endingNormallyIsNotAFailure();
         pauseDuringLoadDoesNotStartPlaying();
         engineFinishingEndsTheSession();
         stopKeepsTheEngine();
@@ -129,28 +133,76 @@ public class PlaybackSessionTest {
         Recorder recorder = new Recorder();
         PlaybackSession session = new PlaybackSession(engines, recorder);
 
-        engines.failNext = true;
+        engines.loadFailureNext = "Unsupported format";
         session.play("a.wav");
         Expect.isTrue(recorder.sawState(PlaybackState.Playing), "起播先乐观地显示播放中");
         Expect.isTrue(waitUntil(() -> session.state() == PlaybackState.Stopped), "装载失败要收尾为停止");
         Expect.equal(engines.count(), 0, "失败时没有引擎留在手上");
+        expectOneFailure(recorder, "a.wav", "Unsupported format");
 
         int before = recorder.progressCount();
         sleep(SETTLE_MS);
         Expect.equal(recorder.progressCount(), before, "失败后不再有进度回调，没有空转的循环");
     }
 
+    private static void stoppedLoadFailsSilently() {
+        Expect.section("装载途中停止，随后装载失败");
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        Recorder recorder = new Recorder();
+        PlaybackSession session = new PlaybackSession(engines, recorder);
+
+        CountDownLatch gate = new CountDownLatch(1);
+        engines.gate = gate;
+        engines.loadFailureNext = "Unsupported format";
+        session.play("a.wav");                       // 装载卡住
+        Expect.isTrue(waitUntil(() -> engines.loads.get() == 1), "装载已经开始");
+
+        session.stop();
+        gate.countDown();                            // 放行，装载这时才失败
+        sleep(SETTLE_MS);
+        Expect.equal(recorder.failures(), List.of(), "用户已经停止，这次失败不该打扰他");
+        Expect.equal(recorder.count(PlaybackState.Stopped), 1, "停止只报用户按下的那一次");
+    }
+
+    private static void switchedAwayLoadFailsSilently() {
+        Expect.section("装载途中切歌，随后装载失败");
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        Recorder recorder = new Recorder();
+        PlaybackSession session = new PlaybackSession(engines, recorder);
+
+        CountDownLatch gate = new CountDownLatch(1);
+        engines.gate = gate;
+        engines.loadFailureNext = "Unsupported format";
+        session.play("a.wav");                       // 装载卡住
+        Expect.isTrue(waitUntil(() -> engines.loads.get() == 1), "装载已经开始");
+
+        engines.gate = null;
+        session.play("b.wav");                       // 期间被取代
+        gate.countDown();                            // 放行，第一次装载这时才失败
+        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1),
+                "取而代之的那一首正常出声");
+        sleep(SETTLE_MS);
+        Expect.equal(recorder.failures(), List.of(), "被取代的那一首失败了不通知");
+        Expect.equal(session.state(), PlaybackState.Playing, "也不能把正在播的这一首打回停止");
+    }
+
     private static void unusableEngineEndsCleanly() {
         Expect.section("装载出来但不可用");
         FakeEngine.Factory engines = new FakeEngine.Factory();
-        PlaybackSession session = newSession(engines);
+        Recorder recorder = new Recorder();
+        PlaybackSession session = new PlaybackSession(engines, recorder);
 
         engines.unusableNext = true;
         session.play("a.wav");
         Expect.isTrue(waitUntil(() -> session.state() == PlaybackState.Stopped), "不可用的引擎要收尾为停止");
+        expectOneFailure(recorder, "a.wav", "The audio output is not available");
+        Expect.equal(engines.at(0).count("play"), 0, "不可用的引擎不去出声");
+        Expect.equal(engines.at(0).count("close"), 1, "不可用的引擎当场关掉，不留在手上");
 
         session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engines.count() == 2), "不可用的那一条不会被复用");
+        Expect.isTrue(waitUntil(() -> engines.count() == 2 && engines.at(1).count("play") == 1),
+                "不可用的那一条不会被复用");
+        Expect.equal(engines.at(0).count("close"), 1, "再播时不会重复关它");
     }
 
     private static void playbackFailureEndsCleanly() {
@@ -159,19 +211,63 @@ public class PlaybackSessionTest {
         Recorder recorder = new Recorder();
         PlaybackSession session = new PlaybackSession(engines, recorder);
 
-        engines.failPlayNext = true;
+        engines.playFailureNext = "Line refused to start";
         session.play("a.wav");
         Expect.isTrue(waitUntil(() -> session.state() == PlaybackState.Stopped), "出声失败要收尾为停止");
+        expectOneFailure(recorder, "a.wav", "Line refused to start");
         Expect.equal(recorder.lastProgress(), new Progress(0, 0), "收尾时位置归零");
+        Expect.equal(engines.at(0).count("close"), 1, "坏掉的引擎当场关掉，不留在手上");
 
         int before = recorder.progressCount();
         sleep(SETTLE_MS);
         Expect.equal(recorder.progressCount(), before, "失败后没有空转的进度回调");
 
-        // 坏掉的那一条留在手上但不可用，下一次播放要把它换掉
         session.play("a.wav");
-        Expect.isTrue(waitUntil(() -> engines.count() == 2), "坏掉的引擎不会被复用");
-        Expect.isTrue(waitUntil(() -> engines.at(0).count("close") == 1), "换掉时把它关掉");
+        Expect.isTrue(waitUntil(() -> engines.count() == 2 && engines.at(1).count("play") == 1),
+                "坏掉的引擎不会被复用");
+        Expect.equal(engines.at(0).count("close"), 1, "再播时不会重复关它");
+    }
+
+    private static void resumeFailureIsReported() {
+        Expect.section("续播时出声失败");
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        Recorder recorder = new Recorder();
+        PlaybackSession session = new PlaybackSession(engines, recorder);
+
+        engines.durationNext = 90_000;
+        session.play("a.wav");
+        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        engines.at(0).setProgress(30_000, 90_000);
+        session.pause();
+        engines.at(0).setPlayFailure("Line refused to start");
+
+        session.play("a.wav");
+        expectOneFailure(recorder, "a.wav", "Line refused to start");
+        Expect.equal(recorder.lastProgress(), new Progress(0, 90_000), "进度归零，与停止一致");
+        Expect.equal(engines.at(0).count("close"), 1, "坏掉的引擎当场关掉");
+    }
+
+    private static void endingNormallyIsNotAFailure() {
+        Expect.section("用户操作与正常播完都不是播放失败");
+        FakeEngine.Factory engines = new FakeEngine.Factory();
+        Recorder recorder = new Recorder();
+        PlaybackSession session = new PlaybackSession(engines, recorder);
+
+        session.play("a.wav");
+        Expect.isTrue(waitUntil(() -> engines.count() == 1 && engines.at(0).count("play") == 1), "先播起来");
+        session.pause();
+        Expect.isTrue(waitUntil(() -> engines.at(0).count("pause") == 1), "用户暂停");
+        session.play("a.wav");
+        Expect.isTrue(waitUntil(() -> engines.at(0).count("play") == 2), "续播");
+        session.stop();
+        Expect.isTrue(waitUntil(() -> engines.at(0).count("rewind") == 1), "用户停止");
+        session.play("a.wav");
+        Expect.isTrue(waitUntil(() -> engines.at(0).count("play") == 3), "再播");
+        engines.at(0).finish();                      // 引擎报告：播完了
+        Expect.isTrue(waitUntil(() -> session.state() == PlaybackState.Stopped), "曲目播完");
+
+        sleep(SETTLE_MS);
+        Expect.equal(recorder.failures(), List.of(), "一次播放失败都不该报");
     }
 
     private static void pauseDuringLoadDoesNotStartPlaying() {
@@ -318,12 +414,27 @@ public class PlaybackSessionTest {
 
     // ================= 小工具 =================
 
+    /** 恰好报了一次播放失败，带着这首曲目与这个原因，并且报的时候界面已经收到"停止、进度归零" */
+    private static void expectOneFailure(Recorder recorder, String trackPath, String reason) {
+        Expect.isTrue(waitUntil(() -> !recorder.failures.isEmpty()), "要报播放失败");
+        sleep(SETTLE_MS);
+        Expect.equal(recorder.failures(), List.of(new Failure(trackPath, reason, PlaybackState.Stopped, 0)),
+                "恰好报一次，带曲目与原因，且排在停止与进度归零之后");
+        Expect.equal(recorder.lastState(), PlaybackState.Stopped, "播放失败后停在停止");
+    }
+
+    /** 一次播放失败通知，连同它到达时界面最后收到的状态与播放位置 */
+    private record Failure(String trackPath, String reason, PlaybackState stateSeen, long positionSeen) {
+    }
+
     /** 记下会话报出来的通知 */
     private static final class Recorder implements PlaybackSession.Observer {
 
         private final List<PlaybackState> states = Collections.synchronizedList(new ArrayList<>());
 
         private final List<Progress> progresses = Collections.synchronizedList(new ArrayList<>());
+
+        private final List<Failure> failures = Collections.synchronizedList(new ArrayList<>());
 
         @Override
         public void stateChanged(PlaybackState state) {
@@ -335,9 +446,33 @@ public class PlaybackSessionTest {
             progresses.add(progress);
         }
 
+        @Override
+        public void playbackFailed(String trackPath, String reason) {
+            Progress seen = lastProgress();
+            failures.add(new Failure(trackPath, reason, lastState(), seen == null ? -1 : seen.positionMs()));
+        }
+
+        List<Failure> failures() {
+            synchronized (failures) {
+                return List.copyOf(failures);
+            }
+        }
+
+        PlaybackState lastState() {
+            synchronized (states) {
+                return states.isEmpty() ? null : states.get(states.size() - 1);
+            }
+        }
+
         boolean sawState(PlaybackState state) {
             synchronized (states) {
                 return states.contains(state);
+            }
+        }
+
+        int count(PlaybackState state) {
+            synchronized (states) {
+                return Collections.frequency(states, state);
             }
         }
 
