@@ -95,8 +95,10 @@ public class EngineCommandFailureTest {
         Scene broken = rig.playUntilHeld();
         broken.breakLine("flush");
         rig.session.stop();
-        Expect.isTrue(Await.until(() -> !broken.engine.isUsable()), "引擎不再可用");
+        // 引擎把自己标成不可用早于会话收尾，要等到会话真的把它关掉
+        Expect.isTrue(Await.until(() -> !broken.line.isOpen()), "这条引擎被丢弃，音频线已经关闭");
         Expect.equal(rig.session.state(), PlaybackState.Stopped, "状态是停止");
+        Expect.equal(rig.notices.count(PlaybackState.Stopped), 1, "停止只报用户按下的那一次");
 
         Expect.isTrue(rig.playUntilHeld() != broken, "再播一次会重新装载");
         Expect.equal(rig.session.state(), PlaybackState.Playing, "照常播放");
@@ -142,7 +144,7 @@ public class EngineCommandFailureTest {
 
     // ================= 小工具 =================
 
-    /** 一套 {@link EngineRig}，引擎与替身音频线之间多垫一层，指定的调用经过它时抛异常 */
+    /** 一套 {@link EngineRig}，引擎与替身音频线之间多垫一层，指定的调用经过它时抛一次异常 */
     private static final class Scene extends EngineRig {
 
         private final Map<String, RuntimeException> broken;
@@ -157,7 +159,7 @@ public class EngineCommandFailureTest {
         private static SourceDataLine breakable(FakeLine line, Map<String, RuntimeException> broken) {
             return (SourceDataLine) Proxy.newProxyInstance(Scene.class.getClassLoader(),
                     new Class<?>[]{SourceDataLine.class}, (proxy, method, args) -> {
-                        RuntimeException failure = broken.get(method.getName());
+                        RuntimeException failure = broken.remove(method.getName());
                         if (failure != null) throw failure;
                         try {
                             return method.invoke(line, args);
@@ -167,7 +169,7 @@ public class EngineCommandFailureTest {
                     });
         }
 
-        /** 从现在起，引擎对音频线的这一种调用都抛出它 */
+        /** 引擎下一次对音频线做这种调用时抛出它，只抛一次：之后关闭引擎还要用到停线与冲刷 */
         RuntimeException breakLine(String call) {
             RuntimeException failure = new IllegalStateException("音频线的 " + call + " 失败");
             broken.put(call, failure);
@@ -185,7 +187,6 @@ public class EngineCommandFailureTest {
             }
             Expect.isFalse(engine.isUsable(), "引擎不再可用");
 
-            broken.clear();
             try {
                 play();
                 Expect.isTrue(false, "再出声要抛异常");
