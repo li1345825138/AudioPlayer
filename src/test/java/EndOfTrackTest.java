@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.function.Consumer;
 
 /**
  * 流式播放引擎把一首曲目播到末尾的那一刻：等尾音返回之后恰好上报一次自己播完，进度停在总时长；等的时候被打断过的不上报。
@@ -24,8 +23,7 @@ public class EndOfTrackTest {
     /** 停在尾音里时，还差这么多毫秒没有放出来 */
     private static final long LEFT_MS = 500;
 
-    /** 跳转的目标位置（毫秒）。到末尾还有两秒多，比音频线的缓冲长 */
-    private static final long SEEK_MS = 200;
+    private static final long SEEK_MS = EngineOperation.SEEK_MS;
 
     public static void main(String[] args) throws Exception {
         for (EngineRig.KnownTrack track : List.of(EngineRig.KnownTrack.wav(20_000), EngineRig.KnownTrack.mp3(100))) {
@@ -33,7 +31,7 @@ public class EndOfTrackTest {
             EngineRig.run("继续之后一帧也没放出来，等尾音就返回了", track, rig -> drainReturnsEarly(rig, false));
             EngineRig.run("尾音没放完就报了播完，暂停再继续", track, EndOfTrackTest::pausesAfterEarlyFinish);
 
-            for (Operation operation : Operation.values()) {
+            for (EngineOperation operation : EngineOperation.values()) {
                 EngineRig.run("尾音停了的同时" + operation, track, rig -> operationMeetsDrain(rig, operation, false));
                 EngineRig.run("尾音放完的同时" + operation, track, rig -> operationMeetsDrain(rig, operation, true));
             }
@@ -109,39 +107,16 @@ public class EndOfTrackTest {
 
     // ================= 有人打断：不上报 =================
 
-    /** 让引擎停下的四种操作 */
-    private enum Operation {
-        PAUSE("暂停", StreamingEngine::pause),
-        STOP("停止", StreamingEngine::rewind),
-        SEEK("跳转", engine -> engine.seek(SEEK_MS)),
-        CLOSE("关闭", StreamingEngine::close);
-
-        /** 失败信息里怎么称呼它 */
-        private final String label;
-
-        private final Consumer<StreamingEngine> action;
-
-        Operation(String label, Consumer<StreamingEngine> action) {
-            this.label = label;
-            this.action = action;
-        }
-
-        @Override
-        public String toString() {
-            return label;
-        }
-    }
-
     /**
      * 等尾音刚返回，引擎还没来得及判断，用户的操作抢先了一步。
      * @param tailDone 尾音是恰好放完了，还是没放完就停了
      */
-    private static void operationMeetsDrain(EngineRig rig, Operation operation, boolean tailDone) throws Exception {
+    private static void operationMeetsDrain(EngineRig rig, EngineOperation operation, boolean tailDone) throws Exception {
         EngineRig.KnownTrack track = rig.track;
         long left = track.frame(LEFT_MS);
         playToTail(rig, left);
         meetDrain(rig, operation, tailDone ? rig.line::release : rig.line::giveUpDraining);
-        if (operation == Operation.CLOSE) {
+        if (operation == EngineOperation.CLOSE) {
             rig.closeAndExpect(0, 0);
             return;
         }
@@ -150,14 +125,14 @@ public class EndOfTrackTest {
             case SEEK -> track.frame(SEEK_MS);
             default -> 0;
         };
-        if (operation != Operation.SEEK) {      // 跳转自己会接着出声
+        if (operation != EngineOperation.SEEK) {      // 跳转自己会接着出声
             expectSilent(rig, operation + "之后");
             Expect.equal(rig.positionMs(), track.ms(from), operation + "之后的进度");
             rig.play();
         }
         // 继续、重播或跳转之后照常播完，只上报一次
         rig.playOut();
-        if (operation == Operation.PAUSE) {
+        if (operation == EngineOperation.PAUSE) {
             EngineRig.expectSame(rig.line.written(), track.pcm(), "写出的内容不丢不重");
         } else {
             EngineRig.expectSame(rig.line.writtenSinceFlush(), track.from(from), operation + "之后写出的内容");
@@ -166,7 +141,7 @@ public class EndOfTrackTest {
     }
 
     /** 引擎正在等尾音。让它等到结果，在它作出判断之前先做完这个操作 */
-    private static void meetDrain(EngineRig rig, Operation operation, Runnable endDraining) throws Exception {
+    private static void meetDrain(EngineRig rig, EngineOperation operation, Runnable endDraining) throws Exception {
         CountDownLatch returned = new CountDownLatch(1);
         rig.line.afterDrain(() -> {
             rig.line.afterDrain(() -> { });     // 只管这一次
@@ -176,8 +151,8 @@ public class EndOfTrackTest {
         });
         endDraining.run();
         Expect.isTrue(returned.await(FakeLine.WAIT_SECONDS, TimeUnit.SECONDS), "等尾音返回了");
-        operation.action.accept(rig.engine);
-        if (operation != Operation.SEEK) rig.expectPlayerExited(operation + "返回时");      // 跳转会另起一根接着出声
+        operation.on(rig.engine);
+        if (operation != EngineOperation.SEEK) rig.expectPlayerExited(operation + "返回时");      // 跳转会另起一根接着出声
     }
 
     @FunctionalInterface

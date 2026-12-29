@@ -369,28 +369,19 @@ public class CommandFailureTest {
         /** 播到第 30 秒，断言"进度归零"的场景用。要等下一次进度刷新，别的场景不必等 */
         static Scene midway() {
             Scene scene = new Scene();
-            scene.engine.setProgress(30_000, 90_000);
-            Expect.isTrue(Await.until(() -> new Progress(30_000, 90_000).equals(scene.notices.lastProgress())), "播到中途");
+            scene.engine.playToTheMiddle(scene.notices);
             return scene;
         }
 
         /** 做这个动作，让引擎卡在随之而来的命令里。返回的那一段放行它，它随即抛出异常，只抛这一次 */
         Runnable stuckThenFails(String call, Runnable action) {
-            CountDownLatch entered = new CountDownLatch(1);
-            CountDownLatch released = new CountDownLatch(1);
+            Hold hold = new Hold();
             engine.during(call, () -> {
-                engine.during(call, () -> { });
-                entered.countDown();
-                try {
-                    released.await();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
-                throw new IllegalStateException("线启动不了");
+                if (hold.stay()) throw new IllegalStateException("线启动不了");
             });
             action.run();
-            Expect.isTrue(Await.until(() -> entered.getCount() == 0), "引擎正卡在这条命令里");
-            return released::countDown;
+            Expect.isTrue(hold.reached(), "引擎正卡在这条命令里");
+            return hold::release;
         }
 
         Runnable seekStuckThenFails() {

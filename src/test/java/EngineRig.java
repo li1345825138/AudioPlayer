@@ -159,6 +159,17 @@ class EngineRig implements AutoCloseable {
         throw new IllegalStateException("播放线程叫不停，后面的场景不再跑");
     }
 
+    /** 断言这条引擎已经不能再用：它自己这样说，再出声也抛出写给用户看的原因 */
+    void expectUnusable(String when) throws IOException {
+        Expect.isFalse(engine.isUsable(), when + "引擎不再可用");
+        try {
+            play();
+            Expect.isTrue(false, when + "再出声要抛异常");
+        } catch (UserFacingException e) {
+            Expect.equal(e.getMessage(), "The audio output is no longer available", when + "再出声的原因");
+        }
+    }
+
     /** 断言内容逐字节一致。不一致时报出从哪里开始不同，不打印内容 */
     static void expectSame(byte[] actual, byte[] expected, String what) {
         int at = Arrays.mismatch(actual, expected);

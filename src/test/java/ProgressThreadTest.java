@@ -3,7 +3,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
@@ -68,7 +67,7 @@ public class ProgressThreadTest {
                 || action.getState() == Thread.State.BLOCKED), "动作已经做完，或者正等着进度线程先报完");
         hold.release();
         Expect.isTrue(ends(action), "动作做完");
-        Expect.isTrue(ends(hold.held), "进度线程随之结束");
+        Expect.isTrue(ends(hold.held()), "进度线程随之结束");
 
         Expect.isFalse(playback.recorder.progressesSinceLastState().contains(OLD), "状态变了之后，旧位置不再到达");
         if (ending.stops) Expect.equal(playback.recorder.lastProgress(), ZERO, "最后一次进度是归零");
@@ -96,7 +95,7 @@ public class ProgressThreadTest {
 
         // 继续之后的读取都先卡着，问到的只能是会话自己留着的
         CountDownLatch resumed = new CountDownLatch(1);
-        playback.engine.duringProgress(() -> Hold.await(resumed));
+        playback.engine.duringProgress(() -> Await.opened(resumed));
         playback.session.play("a.wav");
         Expect.equal(playback.session.progress(), OLD, "继续的那一刻去问会话，位置还是暂停时的");
         resumed.countDown();
@@ -121,7 +120,7 @@ public class ProgressThreadTest {
         Expect.isTrue(Await.until(() -> readAt.size() >= 7), "一直在读");
         playback.session.stop();
 
-        List<Long> reported = playback.reported.stream().map(Progress::positionMs)
+        List<Long> reported = playback.recorder.progresses().stream().map(Progress::positionMs)
                 .dropWhile(ms -> ms <= 40_000).limit(5).toList();
         Expect.equal(reported, List.of(40_200L, 40_400L, 40_600L, 40_800L, 41_000L), "读到什么报什么，一次不漏");
         List<Long> gapsMs = new ArrayList<>();
@@ -144,7 +143,7 @@ public class ProgressThreadTest {
             hold.stay();
             FakeEngine.<RuntimeException>throwAny(cause);
         });
-        Expect.isTrue(hold.reached() && ends(hold.held), "进度线程随之结束");
+        Expect.isTrue(hold.reached() && ends(hold.held()), "进度线程随之结束");
         Expect.equal(recorder.failuresInContext(),
                 List.of(new RecordedNotices.Failure("a.wav", reason, PlaybackState.Stopped, 0)),
                 "提示恰好一次，排在回到停止与归零之后");
@@ -177,7 +176,7 @@ public class ProgressThreadTest {
         PlaybackState state = playback.session.state();
         hold.release();
 
-        Expect.isTrue(ends(hold.held), "那根进度线程结束");
+        Expect.isTrue(ends(hold.held()), "那根进度线程结束");
         Expect.equal(playback.recorder.failures(), failures, "不因此产生提示");
         Expect.equal(playback.recorder.count(PlaybackState.Stopped), stops, "也不再报一次停止");
         Expect.equal(playback.session.state(), state, "状态不变");
@@ -290,9 +289,6 @@ public class ProgressThreadTest {
 
         private final RecordedNotices recorder = new RecordedNotices();
 
-        /** 到达过的全部进度 */
-        private final List<Progress> reported = Collections.synchronizedList(new ArrayList<>());
-
         private final FakeEngine.Factory engines = new FakeEngine.Factory();
 
         private final CountDownLatch nextTrack = new CountDownLatch(1);
@@ -321,54 +317,12 @@ public class ProgressThreadTest {
         @Override
         public void progressChanged(Progress progress) {
             atTheDoor.accept(progress);
-            reported.add(progress);
             recorder.progressChanged(progress);
         }
 
         @Override
         public void playbackFailed(String trackPath, String reason) {
             recorder.playbackFailed(trackPath, reason);
-        }
-    }
-
-    /** 拦住头一个走到这里的线程，直到放行；后来的不拦 */
-    private static final class Hold {
-
-        private final CountDownLatch reached = new CountDownLatch(1);
-
-        private final CountDownLatch released = new CountDownLatch(1);
-
-        private volatile Thread held;
-
-        /** 返回 true 表示这一次就是被拦下的那一次 */
-        private synchronized boolean first() {
-            if (held != null) return false;
-            held = Thread.currentThread();
-            return true;
-        }
-
-        private boolean stay() {
-            if (!first()) return false;
-            reached.countDown();
-            await(released);
-            return true;
-        }
-
-        private boolean reached() {
-            return await(reached);
-        }
-
-        private void release() {
-            released.countDown();
-        }
-
-        private static boolean await(CountDownLatch latch) {
-            try {
-                return latch.await(Await.LIMIT_MS, TimeUnit.MILLISECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return false;
-            }
         }
     }
 

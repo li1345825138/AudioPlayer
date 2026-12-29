@@ -183,6 +183,12 @@ final class FakeEngine implements AudioEngine {
         this.progress = new Progress(positionMs, durationMs);
     }
 
+    /** 播到第 30 秒，总长 90 秒，并等会话把它报出来。要等下一次进度刷新 */
+    void playToTheMiddle(RecordedNotices notices) {
+        setProgress(30_000, 90_000);
+        Expect.isTrue(Await.until(() -> new Progress(30_000, 90_000).equals(notices.lastProgress())), "播到中途");
+    }
+
     int count(String call) {
         synchronized (calls) {
             return Collections.frequency(calls, call);
