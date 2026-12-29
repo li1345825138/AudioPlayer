@@ -1,0 +1,210 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  构建：        mvn clean package               清空重建 -> 跑断言 -> 打包并自检 -> 项目根目录下的 AudioPlayer.jar
+  跳过断言：    mvn clean package -DskipTests   连同 jar 自检一起跳过
+
+  依赖与插件下载到项目内的 .m2/，由 .mvn/maven.config 指定，不写用户目录的全局缓存。
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>io.github.li1345825138</groupId>
+    <artifactId>audio-player</artifactId>
+    <version>1.3.0-SNAPSHOT</version>
+    <packaging>jar</packaging>
+    <name>AudioPlayer</name>
+
+    <properties>
+        <maven.compiler.release>25</maven.compiler.release>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- 两个标准跳过开关都认：-DskipTests 只是不运行，-Dmaven.test.skip=true 连测试源码也不编译 -->
+        <maven.test.skip>false</maven.test.skip>
+        <skipTests>${maven.test.skip}</skipTests>
+    </properties>
+
+    <repositories>
+        <!-- 解码库只发布在 JitPack，由它从源码仓库的标签构建 -->
+        <repository>
+            <id>jitpack.io</id>
+            <url>https://jitpack.io</url>
+        </repository>
+    </repositories>
+
+    <dependencies>
+        <!-- MP3 解码库，LGPL-2.1；许可证全文在 src/main/resources/META-INF/licenses/，随 jar 分发 -->
+        <dependency>
+            <groupId>com.github.umjammer</groupId>
+            <artifactId>jlayer</artifactId>
+            <version>1.0.7</version>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <finalName>AudioPlayer</finalName>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-clean-plugin</artifactId>
+                <version>3.5.0</version>
+                <configuration>
+                    <filesets>
+                        <!-- jar 不在 target/ 里，不一并清掉的话，断言失败后根目录会留着上一次的旧包 -->
+                        <fileset>
+                            <directory>${project.basedir}</directory>
+                            <includes>
+                                <include>${project.build.finalName}.jar</include>
+                            </includes>
+                        </fileset>
+                        <!-- 预览图是从旧代码渲染出来的，清空重建后不该还留着 -->
+                        <fileset>
+                            <directory>${project.basedir}/prototype/render</directory>
+                        </fileset>
+                    </filesets>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <version>3.5.0</version>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <version>3.16.0</version>
+            </plugin>
+            <plugin>
+                <!-- 断言套件是带 main() 的独立程序，不是测试框架的用例，由下面的 antrun 运行 -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.7.0</version>
+                <executions>
+                    <execution>
+                        <id>default-test</id>
+                        <phase>none</phase>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- 同一阶段里的步骤按声明顺序执行，所以下面三个插件的先后不能调换：打包 -> 合并 -> 自检并放到根目录 -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <version>3.5.1</version>
+                <configuration>
+                    <!-- 合并会就地替换这个 jar；不每次重打的话，不带 clean 的构建会在合并过的 jar 上再合并一次 -->
+                    <forceCreation>true</forceCreation>
+                    <archive>
+                        <addMavenDescriptor>false</addMavenDescriptor>
+                        <manifest>
+                            <mainClass>AudioPlayerGUI</mainClass>
+                        </manifest>
+                    </archive>
+                </configuration>
+            </plugin>
+            <plugin>
+                <!-- 把解码库的 class 与资源按原路径合并进 jar，分发时只有一个文件 -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-shade-plugin</artifactId>
+                <version>3.6.2</version>
+                <executions>
+                    <execution>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>shade</goal>
+                        </goals>
+                        <configuration>
+                            <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <filters>
+                                <filter>
+                                    <artifact>com.github.umjammer:jlayer</artifact>
+                                    <excludes>
+                                        <!-- 描述的是库自己那个模块，留在合并后的 jar 里就成了对整个 jar 的错误描述 -->
+                                        <exclude>module-info.class</exclude>
+                                        <exclude>META-INF/MANIFEST.MF</exclude>
+                                    </excludes>
+                                </filter>
+                            </filters>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <!--
+                  断言套件的约定：测试源码里类名以 Test 结尾、带 main()、失败时以非零状态退出。
+                  符合约定的类会被自动发现，新增套件不用改这里。
+                  套件自己会调用 System.exit，所以每个套件单独起一个 JVM；任一非零退出即中止构建。
+                -->
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-antrun-plugin</artifactId>
+                <version>3.2.0</version>
+                <executions>
+                    <execution>
+                        <id>run-suites</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${skipTests}</skip>
+                            <target>
+                                <pathconvert property="suite.classpath" refid="maven.test.classpath"/>
+                                <!-- mapper 把 FooTest.class 映射成类名 FooTest，经 targetfile 填进命令行 -->
+                                <apply executable="${java.home}/bin/java" dir="${project.basedir}"
+                                       dest="${project.build.testOutputDirectory}"
+                                       relative="true" addsourcefile="false" force="true" failonerror="true">
+                                    <!-- 输出被 Ant 按 UTF-8 转抄，套件也得按 UTF-8 写，否则非 UTF-8 环境下中文会乱码 -->
+                                    <arg value="-Dstdout.encoding=UTF-8"/>
+                                    <arg value="-Dstderr.encoding=UTF-8"/>
+                                    <arg value="-cp"/>
+                                    <arg value="${suite.classpath}"/>
+                                    <targetfile/>
+                                    <sort>
+                                        <fileset dir="${project.build.testOutputDirectory}"
+                                                 includes="**/*Test.class" excludes="**/*$*"/>
+                                    </sort>
+                                    <globmapper from="*.class" to="*"/>
+                                </apply>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <!-- 自检只给最终 jar 和测试 class，不给依赖：查的就是解码库有没有完整地合并进去 -->
+                        <id>check-jar</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <skip>${skipTests}</skip>
+                            <target>
+                                <java classname="PackagedJarCheck" fork="true" failonerror="true">
+                                    <jvmarg value="-Dstdout.encoding=UTF-8"/>
+                                    <jvmarg value="-Dstderr.encoding=UTF-8"/>
+                                    <classpath>
+                                        <pathelement location="${project.build.directory}/${project.build.finalName}.jar"/>
+                                        <pathelement location="${project.build.testOutputDirectory}"/>
+                                    </classpath>
+                                </java>
+                            </target>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <!-- 程序按当前目录找 songs/，所以 jar 要放在项目根目录，与 songs/ 相邻；自检没过就走不到这一步 -->
+                        <id>publish-jar</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>run</goal>
+                        </goals>
+                        <configuration>
+                            <target>
+                                <copy file="${project.build.directory}/${project.build.finalName}.jar"
+                                      todir="${project.basedir}" overwrite="true"/>
+                            </target>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -1,0 +1,7 @@
+AudioPlayer uses JLayer 1.0.7 (com.github.umjammer:jlayer), an MP3 decoder library.
+This jar contains the library's classes and resources, unmodified, under javazoom/.
+
+JLayer and its use are covered by the GNU Lesser General Public License, version 2.1.
+The full text of the license is in jlayer-LGPL-2.1.txt, next to this file.
+
+Source code of the library: https://github.com/umjammer/jlayer/tree/1.0.7
