@@ -22,13 +22,19 @@ public final class PlaybackSession {
      *
      * **回调所在的线程不固定**：状态变化通常发生在调用方自己的线程上（界面按下按钮那一下），
      * 进度与"引擎自己停了"则发生在会话的工作线程上。所以界面侧实现它时必须自己切回 EDT。
+     *
+     * **回调要立刻返回，尤其不能停下来等别的线程**：进度是会话拿着锁报的，等的那根线程若正要停止或切歌，
+     * 两边就互相等住了。切回 EDT 只能是排进队列，不能等它做完。
      */
     public interface Observer {
 
         /** 播放状态变了 */
         void stateChanged(PlaybackState state);
 
-        /** 进度变了。停止与播完也会报一次，位置归零 */
+        /**
+         * 进度变了。停止与播完也会报一次，位置归零。
+         * 一次播放结束或被取代之后，它读到的位置不会再报出来，所以归零之后不会又来一个旧位置。
+         */
         void progressChanged(Progress progress);
 
         /**
@@ -84,6 +90,9 @@ public final class PlaybackSession {
     /** 最近一次读到的总时长。收尾时用它，免得绕开命令线程去动音频线 */
     private long knownDurationMs;
 
+    /** 这一次播放最近一次读到的位置。换代就归零，只有暂停后继续例外：那是从原来的位置接着走 */
+    private long knownPositionMs;
+
     /**
      * 当前这一代。换代就是换上一个新对象，判活用对象同一性，
      * 不让一个裸 long 在方法之间流传（见规格的 Implementation Decisions）。
@@ -111,6 +120,17 @@ public final class PlaybackSession {
     }
 
     /**
+     * 此刻的进度：最近一次读到的位置与总时长。停止、切歌或重播的那一刻起位置就是 0，不会还是之前那一次的。
+     * 收到 {@link Observer#progressChanged} 之后要过一会儿才用得上的，到时候应该来问这里：
+     * 当初报的那一个可能已经过时。
+     */
+    public Progress progress() {
+        synchronized (lock) {
+            return new Progress(knownPositionMs, knownDurationMs);
+        }
+    }
+
+    /**
      * 播放一首曲目。
      * 暂停中且还是同一首，就地续播；否则从头出声；换了曲目先把旧的那一首放掉。
      * 已经在手上的同一首不会重新读盘。
@@ -134,6 +154,7 @@ public final class PlaybackSession {
             }
             // 停止≠暂停：从停止态起播要回零，从暂停态续播不能回零
             resume = reusable != null && state == PlaybackState.Paused;
+            if (!resume) knownPositionMs = 0;
             repeat = false;
             state = PlaybackState.Playing;
         }
@@ -363,8 +384,8 @@ public final class PlaybackSession {
     }
 
     /**
-     * 播放失败的收尾，几种情况都走这里（装载失败、引擎装载后不可用或读不出总时长、出声失败、播到中途失败、
-     * 暂停或跳转之类的引擎命令出了意外）：
+     * 播放失败的收尾，各种情况都走这里（装载失败、引擎装载后不可用或读不出总时长、出声失败、播到中途失败、
+     * 出声之后读不出进度、暂停或跳转之类的引擎命令出了意外）：
      * 回到停止，并把原因报出去。手上那一条（如果有）已经不可用，当场放掉，下次播放重新装载。
      * 已被停止或切歌取代的那一次什么都不做：收尾早已由取代它的那个动作做过，用户也不关心它了。
      */
@@ -397,13 +418,14 @@ public final class PlaybackSession {
     }
 
     /**
-     * 换代并回到停止态：当前这一代作废，在途的装载与进度轮询随后都会看到自己已经过期。
+     * 换代并回到停止态，位置归零：当前这一代作废，在途的装载与进度轮询随后都会看到自己已经过期。
      * 调用方需持有 lock。
      */
     private void endGeneration() {
         generation = new Object();
         state = PlaybackState.Stopped;
         repeat = false;
+        knownPositionMs = 0;
     }
 
     /** 手上那一首的引擎，没有则为 null。调用方需持有 lock */
@@ -427,19 +449,29 @@ public final class PlaybackSession {
     /** 进度轮询。换代之后自行退出——回到停止态、换掉引擎都必然换代，只查这一样就够 */
     private void tick(Object ticket) {
         while (true) {
-            AudioEngine current;
+            LoadedTrack current;
             synchronized (lock) {
                 if (ticket != generation) return;
-                current = currentEngine();
+                current = loaded;
             }
-            Progress progress = current.progress();
-            // 读完之后再确认一次：这中间可能已经被停止或换了曲目，
-            // 那就别把换代前的位置报出去（否则界面上会闪一下旧位置）
+            Progress progress;
+            try {
+                progress = current.engine().progress();
+            } catch (Throwable t) {
+                // 不接的话这根线程就此结束：进度条停住不走，声音照常，用户得不到任何提示
+                Diag.log("读不出进度 " + current.path(), t);
+                abandon(ticket, current.path(), t);
+                return;
+            }
             synchronized (lock) {
+                // 读的这一会儿可能已经被停止或换了曲目，那就别把换代前的位置报出去
                 if (ticket != generation) return;
+                knownPositionMs = progress.positionMs();
                 knownDurationMs = progress.durationMs();
+                // 确认与上报在同一次加锁里，不能拆开。换代也要拿这把锁：要么排在这次上报之后，
+                // 要么先换掉、这里就不报。所以换代之后再发的归零，后面不会还跟着一个旧位置
+                observer.progressChanged(progress);
             }
-            observer.progressChanged(progress);
             try {
                 Thread.sleep(TICK_MS);
             } catch (InterruptedException e) {
