@@ -52,6 +52,17 @@ java -cp target/classes:target/test-classes PreviewRenderer prototype/render
 
 The PNG files go to `prototype/render/`, which git ignores and `mvn clean` deletes. The paint benchmark runs the same way: replace `PreviewRenderer prototype/render` with `PaintBench`. On Windows the class path separator is `;` and the class path must be quoted: `-cp "target/classes;target/test-classes"`.
 
+## Releasing
+___
+Pushing a tag that starts with `v` publishes that version on the GitHub Releases page. GitHub runs the same `mvn clean package`, and if every suite and the jar check pass, it attaches `AudioPlayer.jar` and the release notes. If the build fails, nothing is published.
+
+```
+git tag v1.3.0
+git push origin v1.3.0
+```
+
+The release notes come from `docs/releases/<tag>.md` when that file exists; a first line of the form `# Title` becomes the title of the release. Without the file, the notes are generated from the commit subjects since the previous tag. To preview them: `bash .github/scripts/release-notes.sh v1.3.0 /tmp/release`.
+
 ## Third-party Software
 ___
 `AudioPlayer.jar` contains one third-party library, merged in unmodified:

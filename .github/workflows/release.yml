@@ -1,0 +1,45 @@
+name: Release
+
+# 推送形如 v1.3.0 的标签，就在 Releases 页面发布这个版本：构建出的 AudioPlayer.jar 加发布说明。
+# 发布说明的来源见 .github/scripts/release-notes.sh。
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # 发布说明要用到上一个标签以来的提交，浅克隆里没有
+          fetch-depth: 0
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Make sure a virtual display is available
+        run: command -v xvfb-run || { sudo apt-get update && sudo apt-get install -y xvfb; }
+
+      # 与本地同一条命令：任一断言套件或 jar 自检没过，构建中止，不会发布。
+      # PaintDifferentialTest 要建窗口，所以放在虚拟显示里跑。
+      - name: Build, run the assertion suites, package and check the jar
+        run: xvfb-run --auto-servernum mvn --batch-mode --no-transfer-progress clean package
+
+      - name: Write the release notes
+        run: bash .github/scripts/release-notes.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" AudioPlayer.jar \
+            --verify-tag \
+            --title "$(cat "$RUNNER_TEMP/release/title.txt")" \
+            --notes-file "$RUNNER_TEMP/release/notes.md"
