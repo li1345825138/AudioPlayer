@@ -175,14 +175,13 @@ public final class StreamingEngine implements AudioEngine {
             halt();
             playing = false;
         }
-        stopPlayer();
-        synchronized (lock) {
+        reposition("回零失败", () -> {
             source.seekFrame(0);
             // 线上的累计位置不回退，靠偏移把它重新对齐到第 0 帧
             lineFrameOffset = line.getLongFramePosition();
             halted = false;
             repeat = false;
-        }
+        });
     }
 
     @Override
@@ -194,8 +193,7 @@ public final class StreamingEngine implements AudioEngine {
             // halted 只让播放循环退出，对外状态不变——这是"跳转"，不是"暂停"
             halt();
         }
-        stopPlayer();
-        synchronized (lock) {
+        reposition("跳转失败", () -> {
             source.seekFrame(targetFrame);
             // 缓冲里已写入的旧位置音频必须丢掉，否则跳转后还会响最多一秒的旧内容
             lineFrameOffset = line.getLongFramePosition() - targetFrame;
@@ -204,6 +202,23 @@ public final class StreamingEngine implements AudioEngine {
                 line.start();
                 ensurePlayer();
             }
+        });
+    }
+
+    /**
+     * 跳转与回零共用：先让播放线程退出，再持有 lock 挪位置。
+     * 中途抛出异常时，播放循环已经停下，音频线停在什么状态也说不准，这条引擎不能再用，与播到中途失败之后一样。
+     * 这里不在播放循环里，所以由调用方拿到异常，不报给监听者。
+     */
+    private void reposition(String failure, Runnable move) {
+        try {
+            stopPlayer();
+            synchronized (lock) {
+                move.run();
+            }
+        } catch (Throwable t) {
+            fail(failure, t);
+            throw t;
         }
     }
 
