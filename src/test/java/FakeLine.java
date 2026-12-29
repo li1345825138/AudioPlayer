@@ -139,6 +139,7 @@ final class FakeLine implements SourceDataLine {
     /**
      * 正阻塞着的 drain 立刻返回，不抛异常，缓冲里剩下的仍没有放出来，位置停在 {@link #holdAt} 的那一帧。
      * 模拟的是设备在尾音里失效、drain 却照常返回的那一种；一直等下去的那一种，holdAt 之后不放行就是。
+     * 出声之前就把 holdAt 定在当时的位置，便是设备还没开始出声：一帧也没有放出来，drain 就返回了。
      * 只管这一次，之后的 drain 照常等。
      */
     synchronized void giveUpDraining() {

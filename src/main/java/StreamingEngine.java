@@ -77,16 +77,28 @@ public final class StreamingEngine implements AudioEngine {
 
     /**
      * 音频线的帧计数与曲目帧号之间的偏移。
-     * 线的位置是"打开以来的累计量"，跳转与回零之后要重新对齐，否则进度不归零；播完时也对齐一次。
+     * 线的位置是"打开以来的累计量"，跳转与回零之后要重新对齐，否则进度不归零。
      * 只在 lock 之后写；进度读数不加锁地读它，播放循环读盘时一直占着 lock，不能让界面跟着等。
      */
     private volatile long lineFrameOffset;
+
+    /**
+     * 自己播完了，还没有再出声、跳转或回零。这期间进度就是总时长，不看音频线的位置：Repeat 循环过的话，
+     * 取余会把恰好在末尾读成在开头；设备才开始出声的话，位置还会往前走。写入规则与 lineFrameOffset 相同。
+     */
+    private volatile boolean playedToEnd;
 
     /**
      * 音频线的帧计数走到这里，写进去的才算全部放完；等尾音返回之后靠它辨认尾音放完了没有。
      * 每写进去一段就往后挪，跳转与回零之后重新对齐。只在 lock 之后动。
      */
     private long lineEnd;
+
+    /**
+     * 这一次出声从音频线的哪一帧起。出声、继续与跳转都重新取，回零之后由下一次出声取。只在 lock 之后动。
+     * 位置一直没有越过它，说明设备还没开始出声，不能当成出声之后坏了。
+     */
+    private long soundStart;
 
     private StreamingEngine(FrameSource source, SourceDataLine line) {
         this.source = source;
@@ -142,6 +154,8 @@ public final class StreamingEngine implements AudioEngine {
             if (closed || failed) throw new UserFacingException("The audio output is no longer available");
             halted = false;
             try {
+                // 要在线转起来之前取，转起来位置就会走
+                soundStart = line.getLongFramePosition();
                 // 先让线转起来：暂停后继续只是重新 start，线的缓冲与计数都不动
                 line.start();
             } catch (Throwable t) {
@@ -150,6 +164,7 @@ public final class StreamingEngine implements AudioEngine {
                 throw t;
             }
             this.listener = listener;
+            playedToEnd = false;
             playing = true;
             ensurePlayer();
         }
@@ -187,6 +202,7 @@ public final class StreamingEngine implements AudioEngine {
             // 线上的累计位置不回退，靠偏移把它重新对齐到第 0 帧
             lineEnd = line.getLongFramePosition();
             lineFrameOffset = lineEnd;
+            playedToEnd = false;
             halted = false;
             repeat = false;
         }
@@ -206,7 +222,9 @@ public final class StreamingEngine implements AudioEngine {
             source.seekFrame(targetFrame);
             // 缓冲里已写入的旧位置音频必须丢掉，否则跳转后还会响最多一秒的旧内容
             lineEnd = line.getLongFramePosition();
+            soundStart = lineEnd;
             lineFrameOffset = lineEnd - targetFrame;
+            playedToEnd = false;
             halted = false;
             if (playing) {
                 line.start();
@@ -226,6 +244,7 @@ public final class StreamingEngine implements AudioEngine {
         long offset = this.lineFrameOffset;
         long totalMs = source.durationMs();
         if (closed) return new Progress(0, totalMs);
+        if (playedToEnd) return new Progress(totalMs, totalMs);
         long linePosition;
         try {
             linePosition = line.getLongFramePosition();
@@ -352,11 +371,11 @@ public final class StreamingEngine implements AudioEngine {
         synchronized (lock) {
             // 暂停/停止/跳转/关流都会让 drain 提前返回，尾音没放完不怪设备。只看此刻该不该出声不够，理由同 halts
             if (halts != haltsBefore || !canSound()) return false;
-            // 没人打断，drain 却没等到尾音放完：设备失效时位置不再动，JDK 的 drain 等一会儿就自己返回
+            // 没人打断，drain 却没等到尾音放完：设备失效时位置不再动，JDK 的 drain 等一会儿就自己返回。
+            // 设备迟迟没开始出声时它也会这样返回，那不是坏了：这一次出声以来一帧也没放出来的，照样算自己播完
             long position = line.getLongFramePosition();
-            if (position < lineEnd) throw deviceLost();
-            // Repeat 循环过的话，进度取余会把恰好在末尾读成在开头。把末尾重新对齐到总帧数，读数就停在总时长
-            lineFrameOffset = position - source.frameCount();
+            if (position < lineEnd && position > soundStart) throw deviceLost();
+            playedToEnd = true;
             playing = false;
             reporting = listener;
         }

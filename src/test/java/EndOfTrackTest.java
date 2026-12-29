@@ -9,6 +9,7 @@ import java.util.function.Consumer;
 /**
  * 流式播放引擎把一首曲目播到末尾的那一刻：尾音没放完就停了的算播到中途失败，不算自己播完；播完时进度停在总时长。
  * 尾音是指曲目已经全部写进音频线、还没有放出来的那一段，至多约一秒。
+ * 这一次出声以来一帧也没放出来的除外：多半是设备还没开始出声，照样算自己播完，引擎不能因此报废。
  *
  * 暂停、回零、跳转与关闭同样会让等尾音提前返回，那是打断，不是失败。两者撞在一起的时机由 {@link FakeLine#afterDrain} 排定。
  * 在尾音里被打断的一般情形见 {@link EngineInterruptionTest}，写到一半时失效见 {@link PlaybackLoopFailureTest}。
@@ -36,7 +37,13 @@ public class EndOfTrackTest {
             EngineRig.run("尾音里才打开 Repeat，随后停了", track, EndOfTrackTest::tailCutShortWithRepeatOn);
             EngineRig.run("Repeat 过两轮，最后一轮的尾音停了", track, EndOfTrackTest::tailCutShortAfterRounds);
             EngineRig.run("跳转、回零、暂停过，尾音停了", track, EndOfTrackTest::tailCutShortAfterMoving);
-            EngineRig.run("暂停抢在失效之前，继续时尾音仍停着", track, EndOfTrackTest::failureOutlastsPause);
+            EngineRig.run("暂停抢在失效之前，继续之后又停了", track, EndOfTrackTest::failureOutlastsPause);
+            for (long rendered : new long[]{0, 1}) {
+                String when = rendered == 0 ? "，一帧也没放出来" : "，只放出一帧就停了";
+                EngineRig.run("跳到最后半秒" + when, track, rig -> stallsAfterSeek(rig, rendered));
+                EngineRig.run("尾音里暂停再继续" + when, track, rig -> stallsAfterResume(rig, rendered));
+            }
+            EngineRig.run("一帧也没放出来就报了播完，暂停再继续", track, EndOfTrackTest::pausesAfterStalling);
 
             for (Operation operation : Operation.values()) {
                 EngineRig.run("尾音停了的同时" + operation, track, rig -> operationMeetsDrain(rig, operation, false));
@@ -60,7 +67,11 @@ public class EndOfTrackTest {
         }
         // 比缓冲还短：Repeat 一开，一个缓冲里装得下很多遍
         for (EngineRig.KnownTrack track : List.of(EngineRig.KnownTrack.wav(300), EngineRig.KnownTrack.mp3(1))) {
-            EngineRig.run("短曲目一点没放出来就停了", track, rig -> tailCutShort(rig, rig.track.frames()));
+            for (long rendered : new long[]{0, 1}) {
+                String when = rendered == 0 ? "，一帧也没放出来" : "，只放出一帧就停了";
+                EngineRig.run("短曲目从头播" + when, track, rig -> stallsFromTheStart(rig, rendered));
+                EngineRig.run("短曲目回零再播" + when, track, rig -> stallsAfterRewind(rig, rendered));
+            }
             EngineRig.run("短曲目恰好停在两轮的边界上", track, EndOfTrackTest::shortTrackCutAtRoundBoundary);
         }
         // MP3 没有零长度的曲目：一个 MP3 帧也没有的文件装载不了
@@ -113,8 +124,7 @@ public class EndOfTrackTest {
         playToTail(rig, rig.track.frame(LEFT_MS));
         meetDrain(rig, Operation.PAUSE, rig.line::giveUpDraining);
         expectSilent(rig, "暂停之后");
-        rig.play();
-        Expect.isTrue(rig.line.awaitBlocked(), "继续之后接着等尾音");
+        rig.playTo(rig.line.getLongFramePosition() + rig.track.frame(100));
         expectCutShort(rig);
     }
 
@@ -144,6 +154,78 @@ public class EndOfTrackTest {
         Expect.equal(rig.events.failures().stream().map(Throwable::getMessage).toList(), List.of(DEVICE_LOST),
                 "播到中途失败的原因");
         Expect.isTrue(rig.events.failures().stream().allMatch(UserFacingException.class::isInstance), "原因是写给用户看的");
+    }
+
+    // ================= 剩下的一次就写完了，等尾音返回时几乎没有放出来 =================
+    // 这一次出声以来一帧也没放出来，多半是设备还没开始出声（JDK 的 drain 见位置半秒不动就返回），不当成失效；放出过再停的才是。
+    // 起点按这一次出声算：之前放出过多少都不作数。
+
+    private static void stallsFromTheStart(EngineRig rig, long rendered) throws Exception {
+        rig.playTo(rendered);
+        expectStalled(rig, rendered);
+    }
+
+    private static void stallsAfterRewind(EngineRig rig, long rendered) throws Exception {
+        rig.playTo(rig.track.frames() / 2);
+        rig.engine.rewind();
+        rig.playTo(rig.line.getLongFramePosition() + rendered);
+        expectStalled(rig, rendered);
+    }
+
+    /** 播放中跳转，中间没有再调用出声 */
+    private static void stallsAfterSeek(EngineRig rig, long rendered) throws Exception {
+        rig.playTo(rig.track.frame(300));
+        rig.engine.seek(rig.track.ms(rig.track.frames()) - LEFT_MS);
+        rig.advanceTo(rig.line.getLongFramePosition() + rendered);
+        expectStalled(rig, rendered);
+    }
+
+    private static void stallsAfterResume(EngineRig rig, long rendered) throws Exception {
+        playToTail(rig, rig.track.frame(LEFT_MS));
+        rig.engine.pause();
+        rig.playTo(rig.line.getLongFramePosition() + rendered);
+        expectStalled(rig, rendered);
+    }
+
+    /** 播放会话不理暂停期间报到的播完，继续时靠引擎再报一次。没放出来的尾音还在，读数要回到真正的位置 */
+    private static void pausesAfterStalling(EngineRig rig) throws Exception {
+        EngineRig.KnownTrack track = rig.track;
+        playToTail(rig, track.frame(LEFT_MS));
+        rig.engine.pause();
+        rig.play();
+        Expect.isTrue(rig.line.awaitBlocked(), "继续之后接着等尾音");
+        rig.line.giveUpDraining();
+        rig.awaitEvent();
+        rig.engine.pause();
+        rig.playTo(track.frames() - track.frame(200));
+        Expect.equal(rig.positionMs(), track.ms(track.frames() - track.frame(200)), "继续之后的进度");
+        rig.playOut();
+        Expect.equal(rig.positionMs(), track.ms(track.frames()), "尾音放完之后的进度");
+        EngineRig.expectSame(rig.line.written(), track.pcm(), "写出的内容不丢不重");
+        rig.closeAndExpect(2, 0);
+    }
+
+    /** 正停在尾音里，这一次出声以来放出了这么多帧 */
+    private static void expectStalled(EngineRig rig, long rendered) throws Exception {
+        if (rendered > 0) {
+            expectCutShort(rig);
+            return;
+        }
+        long totalMs = rig.track.ms(rig.track.frames());
+        rig.line.giveUpDraining();
+        rig.awaitEvent();
+        Expect.isTrue(rig.engine.isUsable(), "上报之后引擎仍然可用");
+        Expect.isTrue(rig.line.isOpen(), "音频线没有关");
+        Expect.equal(rig.positionMs(), totalMs, "上报之后的进度");
+        rig.line.release();     // 设备这才开始出声
+        Expect.equal(rig.positionMs(), totalMs, "剩下的放出来之后，进度仍停在总时长");
+
+        rig.engine.rewind();
+        Expect.equal(rig.positionMs(), 0L, "回零之后的进度");
+        rig.play();
+        rig.awaitEvent();
+        EngineRig.expectSame(rig.line.writtenSinceFlush(), rig.track.pcm(), "回零之后照常从头播完");
+        rig.closeAndExpect(2, 0);
     }
 
     // ================= 有人打断：不上报 =================
