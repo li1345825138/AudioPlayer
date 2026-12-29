@@ -1,4 +1,3 @@
-import javax.swing.AbstractButton;
 import javax.swing.JDialog;
 import javax.swing.JLabel;
 import javax.swing.JList;
@@ -8,8 +7,6 @@ import java.awt.Component;
 import java.awt.GraphicsEnvironment;
 import java.awt.Window;
 import java.io.File;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -166,22 +163,11 @@ public class MusicLibraryTest {
         return names.stream().sorted().toList();
     }
 
-    /** 一个临时曲库，以及对着它开的面板。对外只有用户做得到、看得见的那几样 */
-    private static final class Library implements AutoCloseable {
-
-        private final Path dir;
-
-        private final List<String> fileNames;
-
-        private final FakeEngine.Factory engines = new FakeEngine.Factory();
-
-        private MusicControlPanel panel;
+    /** 临时曲库与它的面板，再加上选中一条、播放一条，以及读列表与标题 */
+    private static final class Library extends LibraryPanel {
 
         private Library(String... fileNames) throws Exception {
-            this.fileNames = new ArrayList<>(List.of(fileNames));
-            this.dir = PanelProbe.createLibraryOfFiles(fileNames);
-            SwingUtilities.invokeAndWait(() ->
-                    panel = new MusicControlPanel(dir + File.separator, engines));
+            super(fileNames);
         }
 
         /** 列表从上到下每一行显示出来的文字 */
@@ -196,12 +182,6 @@ public class MusicLibraryTest {
                 }
             });
             return texts;
-        }
-
-        /** 程序开着的时候又往目录里放了一个文件 */
-        private void add(String fileName) throws Exception {
-            Files.createFile(dir.resolve(fileName));
-            fileNames.add(fileName);
         }
 
         private String pathOf(String fileName) {
@@ -235,31 +215,7 @@ public class MusicLibraryTest {
         }
 
         private String title() throws Exception {
-            String[] text = new String[1];
-            SwingUtilities.invokeAndWait(() -> text[0] = ((JLabel) control("selectMusicTitle")).getText());
-            return text[0];
-        }
-
-        private void click(String button) throws Exception {
-            SwingUtilities.invokeAndWait(() -> ((AbstractButton) control(button)).doClick(0));
-        }
-
-        @SuppressWarnings("unchecked")
-        private JList<Object> list() {
-            return (JList<Object>) control("musicList");
-        }
-
-        private Object control(String name) {
-            try {
-                return PanelProbe.field(panel, name);
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-        }
-
-        @Override
-        public void close() {
-            PanelProbe.deleteLibraryOfFiles(dir, fileNames.toArray(String[]::new));
+            return text("selectMusicTitle");
         }
     }
 }

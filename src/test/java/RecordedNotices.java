@@ -62,6 +62,13 @@ final class RecordedNotices implements PlaybackSession.Observer {
         }
     }
 
+    /** 报过的进度，按先后顺序 */
+    List<Progress> progresses() {
+        synchronized (progresses) {
+            return List.copyOf(progresses);
+        }
+    }
+
     /** 报过几次进度 */
     int progressCount() {
         return progresses.size();

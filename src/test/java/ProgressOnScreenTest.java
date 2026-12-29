@@ -1,9 +1,4 @@
-import javax.swing.AbstractButton;
-import javax.swing.JLabel;
-import javax.swing.JList;
 import javax.swing.SwingUtilities;
-import java.io.File;
-import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -51,7 +46,7 @@ public class ProgressOnScreenTest {
             SwingUtilities.invokeAndWait(() -> {
                 screen.engine().setProgress(45_000, 90_000);
                 queued[0] = screen.awaitReports();
-                screen.click(button);
+                screen.press(button);
                 screen.label("currentTimeLabel").addPropertyChangeListener("text", e -> shown.add((String) e.getNewValue()));
             });
             Expect.isTrue(queued[0], "新位置已经报过，正排在点击后面");
@@ -67,7 +62,7 @@ public class ProgressOnScreenTest {
         Expect.section("暂停");
         try (Screen screen = new Screen()) {
             screen.playTo(30_000, "0:30");
-            SwingUtilities.invokeAndWait(() -> screen.click("playPauseMusicBtn"));
+            screen.click("playPauseMusicBtn");
             Expect.isTrue(screen.awaitReports(), "暂停之后仍在读进度");
             Expect.equal(screen.text("currentTimeLabel"), "0:30", "时间停在暂停的位置");
             Expect.equal(screen.text("totalTimeLabel"), "1:30", "总时长不变");
@@ -76,29 +71,21 @@ public class ProgressOnScreenTest {
 
     // ================= 小工具 =================
 
-    /** 两首曲目的临时曲库，以及对着它开的面板 */
-    private static final class Screen implements AutoCloseable {
-
-        private static final String[] TRACKS = {"a.wav", "b.wav"};
-
-        private final Path dir = PanelProbe.createLibraryOfFiles(TRACKS);
-
-        private final FakeEngine.Factory engines = new FakeEngine.Factory();
+    /** 曲库里有两首曲目，播第一首 */
+    private static final class Screen extends LibraryPanel {
 
         private final AtomicInteger reads = new AtomicInteger();
 
-        private MusicControlPanel panel;
-
         private Screen() throws Exception {
-            SwingUtilities.invokeAndWait(() -> panel = new MusicControlPanel(dir + File.separator, engines));
+            super("a.wav", "b.wav");
         }
 
         /** 播第一首，等界面上的时间走到这里。总长 90 秒 */
         private void playTo(long positionMs, String shown) throws Exception {
             engines.durationNext = 90_000;
             SwingUtilities.invokeAndWait(() -> {
-                ((JList<?>) control("musicList")).setSelectedIndex(0);
-                click("playPauseMusicBtn");
+                list().setSelectedIndex(0);
+                press("playPauseMusicBtn");
             });
             Expect.isTrue(Await.until(() -> engines.count() == 1 && engine().count("play") == 1), "先播起来");
             engine().setProgress(positionMs, 90_000);
@@ -116,34 +103,10 @@ public class ProgressOnScreenTest {
             return engines.at(0);
         }
 
-        /** 只在界面线程上调用 */
-        private void click(String button) {
-            ((AbstractButton) control(button)).doClick(0);
-        }
-
-        /** 等界面线程处理完已经排着的，再读这个标签 */
-        private String text(String name) throws Exception {
-            String[] text = new String[1];
-            SwingUtilities.invokeAndWait(() -> text[0] = label(name).getText());
-            return text[0];
-        }
-
-        private JLabel label(String name) {
-            return (JLabel) control(name);
-        }
-
-        private Object control(String name) {
-            try {
-                return PanelProbe.field(panel, name);
-            } catch (Exception e) {
-                throw new IllegalStateException(e);
-            }
-        }
-
         @Override
         public void close() throws Exception {
-            SwingUtilities.invokeAndWait(() -> click("stopMusicBtn"));
-            PanelProbe.deleteLibraryOfFiles(dir, TRACKS);
+            click("stopMusicBtn");
+            super.close();
         }
     }
 }

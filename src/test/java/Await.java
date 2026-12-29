@@ -1,3 +1,5 @@
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -31,5 +33,15 @@ final class Await {
             }
         }
         return condition.getAsBoolean();
+    }
+
+    /** 等到闸门打开。等满上限仍没有打开，或者等待被中断，返回 false */
+    static boolean opened(CountDownLatch gate) {
+        try {
+            return gate.await(LIMIT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 }

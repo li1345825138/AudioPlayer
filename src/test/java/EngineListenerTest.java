@@ -3,7 +3,6 @@ import java.lang.reflect.Proxy;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 流式播放引擎把事件交给谁：每次出声传入的监听者只收到这一次的事件，恰好一次。
@@ -110,12 +109,12 @@ public class EngineListenerTest {
         PlaybackSession session = new PlaybackSession(trackPath -> late.holdReportsOf(rig.engine), notices);
 
         session.play(path);
-        Expect.isTrue(await(late.decided), "前一遍播完，正要上报");
+        Expect.isTrue(late.decided.reached(), "前一遍播完，正要上报");
         line.holdAt(line.getLongFramePosition() + 5_000);   // 后一遍播到四分之一就停住
         session.stop();
         session.play(path);
-        late.letThrough.countDown();
-        Expect.isTrue(await(late.delivered), "停止并重播之后，前一遍的播完才报到会话");
+        late.decided.release();
+        Expect.isTrue(Await.opened(late.delivered), "停止并重播之后，前一遍的播完才报到会话");
 
         Expect.isTrue(line.awaitBlocked(), "引擎仍在出声");
         Expect.equal(session.state(), PlaybackState.Playing, "会话也仍是播放中，与引擎一致");
@@ -134,9 +133,7 @@ public class EngineListenerTest {
     /** 把引擎的"自己播完"卡在上报途中：引擎已经判定，会话还没收到 */
     private static final class LateReport {
 
-        private final CountDownLatch decided = new CountDownLatch(1);
-
-        private final CountDownLatch letThrough = new CountDownLatch(1);
+        private final Hold decided = new Hold();
 
         private final CountDownLatch delivered = new CountDownLatch(1);
 
@@ -157,12 +154,7 @@ public class EngineListenerTest {
             return new AudioEngine.Listener() {
                 @Override
                 public void finished() {
-                    decided.countDown();
-                    try {
-                        await(letThrough);
-                    } catch (InterruptedException e) {
-                        Thread.currentThread().interrupt();
-                    }
+                    decided.stay();
                     listener.finished();
                     delivered.countDown();
                 }
@@ -173,10 +165,6 @@ public class EngineListenerTest {
                 }
             };
         }
-    }
-
-    private static boolean await(CountDownLatch latch) throws InterruptedException {
-        return latch.await(FakeLine.WAIT_SECONDS, TimeUnit.SECONDS);
     }
 
     private static void expectFinishedOnce(RecordedEvents events, String which) {

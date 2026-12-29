@@ -125,7 +125,7 @@ public class LateEngineEventTest {
     private static PlaybackSession playToTheMiddle(FakeEngine.Factory engines, RecordedNotices recorder) {
         engines.durationNext = 90_000;
         PlaybackSession session = engines.startPlaying("a.wav", recorder);
-        reachTheMiddle(engines.at(0), recorder);
+        engines.at(0).playToTheMiddle(recorder);
         return session;
     }
 
@@ -137,12 +137,7 @@ public class LateEngineEventTest {
         session.play("a.wav");
         Expect.isTrue(Await.until(() -> engine.count("play") == 2), "停止后重播");
         Expect.equal(engines.count(), 1, "前后两遍用的是同一条引擎");
-        reachTheMiddle(engine, recorder);
+        engine.playToTheMiddle(recorder);
         return session;
-    }
-
-    private static void reachTheMiddle(FakeEngine engine, RecordedNotices recorder) {
-        engine.setProgress(30_000, 90_000);
-        Expect.isTrue(Await.until(() -> new Progress(30_000, 90_000).equals(recorder.lastProgress())), "播到中途");
     }
 }
