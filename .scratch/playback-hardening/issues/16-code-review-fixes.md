@@ -4,7 +4,7 @@
 
 **Blocked by:** 15
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 ## 一、撤掉"尾音没放完算设备失效"（用户决定）
 
