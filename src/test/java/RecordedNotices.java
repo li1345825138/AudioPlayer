@@ -15,6 +15,9 @@ final class RecordedNotices implements PlaybackSession.Observer {
 
     private final List<Progress> progresses = Collections.synchronizedList(new ArrayList<>());
 
+    /** 最近一次报状态的时候，已经报过几次进度 */
+    private int progressesBeforeLastState;
+
     private final List<Failure> failures = Collections.synchronizedList(new ArrayList<>());
 
     /** 一次播放失败通知，连同它到达时界面最后收到的状态与播放位置（还没收到过进度时为 -1） */
@@ -23,7 +26,10 @@ final class RecordedNotices implements PlaybackSession.Observer {
 
     @Override
     public void stateChanged(PlaybackState state) {
-        states.add(state);
+        synchronized (progresses) {
+            states.add(state);
+            progressesBeforeLastState = progresses.size();
+        }
     }
 
     @Override
@@ -65,6 +71,13 @@ final class RecordedNotices implements PlaybackSession.Observer {
     Progress lastProgress() {
         synchronized (progresses) {
             return progresses.isEmpty() ? null : progresses.getLast();
+        }
+    }
+
+    /** 最近一次报状态之后又报过的进度，按先后顺序。"归零之后还有没有别的"看它 */
+    List<Progress> progressesSinceLastState() {
+        synchronized (progresses) {
+            return List.copyOf(progresses.subList(progressesBeforeLastState, progresses.size()));
         }
     }
 

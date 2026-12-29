@@ -35,6 +35,9 @@ final class FakeEngine implements AudioEngine {
     /** 不为 null 时一读进度就抛出它。生产适配器读进度不抛，用来伪造"没料到的意外" */
     private volatile Throwable progressFailure;
 
+    /** 读进度途中要做的事，不为 null 时每次读进度都做一遍 */
+    private volatile Runnable duringProgress;
+
     FakeEngine(String trackPath) {
         this.trackPath = trackPath;
     }
@@ -76,9 +79,13 @@ final class FakeEngine implements AudioEngine {
 
     @Override
     public Progress progress() {
+        // 位置在途中那件事之前就读好：卡在途中时引擎被回零，返回的仍是回零之前的旧位置
+        Progress reading = progress;
+        Runnable during = duringProgress;
+        if (during != null) during.run();
         Throwable failure = progressFailure;
         if (failure != null) FakeEngine.<RuntimeException>throwAny(failure);
-        return progress;
+        return reading;
     }
 
     @Override
@@ -139,6 +146,11 @@ final class FakeEngine implements AudioEngine {
     /** 之后一读进度就抛出这个异常 */
     void setProgressFailure(Throwable cause) {
         this.progressFailure = cause;
+    }
+
+    /** 之后每次读进度，都在位置已经读好、还没有返回的时候做这件事：数次数、认出是哪根线程、卡住一会儿 */
+    void duringProgress(Runnable action) {
+        this.duringProgress = action;
     }
 
     /** 抛出任意一种异常，不管接口有没有声明：真实的引擎里，没料到的那些也不会先声明 */
