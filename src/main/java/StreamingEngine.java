@@ -77,10 +77,16 @@ public final class StreamingEngine implements AudioEngine {
 
     /**
      * 音频线的帧计数与曲目帧号之间的偏移。
-     * 线的位置是"打开以来的累计量"，跳转与回零之后要重新对齐，否则进度不归零。
+     * 线的位置是"打开以来的累计量"，跳转与回零之后要重新对齐，否则进度不归零；播完时也对齐一次。
      * 只在 lock 之后写；进度读数不加锁地读它，播放循环读盘时一直占着 lock，不能让界面跟着等。
      */
     private volatile long lineFrameOffset;
+
+    /**
+     * 音频线的帧计数走到这里，写进去的才算全部放完；等尾音返回之后靠它辨认尾音放完了没有。
+     * 每写进去一段就往后挪，跳转与回零之后重新对齐。只在 lock 之后动。
+     */
+    private long lineEnd;
 
     private StreamingEngine(FrameSource source, SourceDataLine line) {
         this.source = source;
@@ -179,7 +185,8 @@ public final class StreamingEngine implements AudioEngine {
         synchronized (lock) {
             source.seekFrame(0);
             // 线上的累计位置不回退，靠偏移把它重新对齐到第 0 帧
-            lineFrameOffset = line.getLongFramePosition();
+            lineEnd = line.getLongFramePosition();
+            lineFrameOffset = lineEnd;
             halted = false;
             repeat = false;
         }
@@ -198,7 +205,8 @@ public final class StreamingEngine implements AudioEngine {
         synchronized (lock) {
             source.seekFrame(targetFrame);
             // 缓冲里已写入的旧位置音频必须丢掉，否则跳转后还会响最多一秒的旧内容
-            lineFrameOffset = line.getLongFramePosition() - targetFrame;
+            lineEnd = line.getLongFramePosition();
+            lineFrameOffset = lineEnd - targetFrame;
             halted = false;
             if (playing) {
                 line.start();
@@ -312,8 +320,8 @@ public final class StreamingEngine implements AudioEngine {
             }
             if (length == 0) {
                 // 没有剩下的，也读不出新的：到末尾了
-                finishNaturally();
-                return;
+                if (finishNaturally(haltsBefore)) return;
+                continue;
             }
             // 写到一半被停线打断时提前返回，返回值才是真正写进去的字节数
             int written = this.line.write(unwritten.array(), from, length);
@@ -321,26 +329,44 @@ public final class StreamingEngine implements AudioEngine {
                 // 一点也没写进去，要么是被打断了，要么是输出设备失效。打断的人都是先在锁里 halt() 再停线，
                 // 所以被打断的这时一定看得到。没人打断就是失效：留着这一块会原地空转，丢掉会被当成自己播完
                 if (written <= 0 && halts == haltsBefore) {
-                    throw new UserFacingException("The audio output device stopped working");
+                    throw deviceLost();
                 }
-                // 等不及这根线程退出就跳转的话，这一段已经被丢弃（limit 为 0），不能再往前推
+                // 等不及这根线程退出就跳转的话，这一段已经被丢弃（limit 为 0），不能再往前推，也不算进 lineEnd
+                int before = unwritten.position();
                 unwritten.position(Math.min(from + written, unwritten.limit()));
+                lineEnd += (unwritten.position() - before) / source.format().getFrameSize();
             }
         }
     }
 
-    /** 曲目自然播完：排空缓冲里的尾音，再把状态收成停止并报给会话 */
-    private void finishNaturally() {
+    /**
+     * 曲目写完了：等缓冲里的尾音放完，再把状态收成停止并报给会话。
+     * @param haltsBefore 判定到末尾时的 {@link #halts}
+     * @return 等的时候被人打断过则为 false，什么也没有报，该不该接着出声、从哪里出声要重新看
+     * @throws UserFacingException 没有人打断，尾音却没放完
+     */
+    private boolean finishNaturally(int haltsBefore) throws UserFacingException {
         // drain 会等缓冲播完；pause / close 调 stop() 会让它立即返回
         this.line.drain();
         AudioEngine.Listener reporting;
         synchronized (lock) {
-            // 暂停/停止/关流引起的停止不算，别把界面打回停止态
-            if (!canSound()) return;
+            // 暂停/停止/跳转/关流都会让 drain 提前返回，尾音没放完不怪设备。只看此刻该不该出声不够，理由同 halts
+            if (halts != haltsBefore || !canSound()) return false;
+            // 没人打断，drain 却没等到尾音放完：设备失效时位置不再动，JDK 的 drain 等一会儿就自己返回
+            long position = line.getLongFramePosition();
+            if (position < lineEnd) throw deviceLost();
+            // Repeat 循环过的话，进度取余会把恰好在末尾读成在开头。把末尾重新对齐到总帧数，读数就停在总时长
+            lineFrameOffset = position - source.frameCount();
             playing = false;
             reporting = listener;
         }
         reporting.finished();
+        return true;
+    }
+
+    /** 输出设备失效。写不进去与尾音没放完是同一件事，给用户看的原因只有这一句 */
+    private static UserFacingException deviceLost() {
+        return new UserFacingException("The audio output device stopped working");
     }
 
     /** 要求播放循环停下。之后还要停线，才能叫醒阻塞中的 write；先后不能反过来，见 {@link #pump}。调用方需持有 lock */

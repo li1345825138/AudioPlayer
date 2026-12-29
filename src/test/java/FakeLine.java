@@ -21,6 +21,7 @@ import java.util.concurrent.TimeUnit;
  * 文档没有说死的两处见 {@link Unspecified}，两种可能都能切换。另有几处只取一种，
  * 各自为什么见 docs/adr/2026-12-28-output-line-replaceable-in-tests.md，两边要一起改：
  * - 停线让 drain 返回。文档写的是停着的线会让 drain 一直等到重新开始，JDK（DirectAudioDevice）并不等。
+ * - 测试可以让 drain 在尾音没放完时返回，见 {@link #giveUpDraining}。文档写的是等到缓冲放空才返回，JDK 见位置不动就不等了。
  * - 关闭之后 write 返回 0，位置是 0。
  * - write 与 drain 不理会线程中断。
  * - 缓冲恰好是引擎要求的那么大。
@@ -73,6 +74,10 @@ final class FakeLine implements SourceDataLine {
     private long holdAt = Long.MAX_VALUE;
     private boolean refusing;
     private volatile Runnable beforeWrite = () -> { };
+    private volatile Runnable afterDrain = () -> { };
+
+    /** 被要求不再等尾音的次数。阻塞中的 drain 发现它变了就返回 */
+    private int drainsGivenUp;
 
     /** 停线、冲刷、关闭的总次数。阻塞中的 write 发现它变了就返回 */
     private int interruptions;
@@ -129,6 +134,24 @@ final class FakeLine implements SourceDataLine {
      */
     void beforeWrite(Runnable action) {
         beforeWrite = action;
+    }
+
+    /**
+     * 正阻塞着的 drain 立刻返回，不抛异常，缓冲里剩下的仍没有放出来，位置停在 {@link #holdAt} 的那一帧。
+     * 模拟的是设备在尾音里失效、drain 却照常返回的那一种；一直等下去的那一种，holdAt 之后不放行就是。
+     * 只管这一次，之后的 drain 照常等。
+     */
+    synchronized void giveUpDraining() {
+        drainsGivenUp++;
+        changed();
+    }
+
+    /**
+     * 之后每次 drain 等完、返回引擎之前，先执行这段代码，在调用 drain 的线程上，不持有替身的锁。
+     * 用来把别的操作正好排到 drain 返回的同时。
+     */
+    void afterDrain(Runnable action) {
+        afterDrain = action;
     }
 
     /** 线是不是启动着：start 过，之后没有停线也没有关闭 */
@@ -221,8 +244,12 @@ final class FakeLine implements SourceDataLine {
     }
 
     @Override
-    public synchronized void drain() {
-        while (started && queued > 0) block();
+    public void drain() {
+        synchronized (this) {
+            int before = drainsGivenUp;
+            while (started && queued > 0 && drainsGivenUp == before) block();
+        }
+        afterDrain.run();
     }
 
     @Override
