@@ -51,6 +51,12 @@ public final class PlaybackSession {
     private record LoadedTrack(String path, AudioEngine engine) {
     }
 
+    /** 排进命令队列的一条引擎命令。引擎会抛出什么说不准，所以什么都可以抛 */
+    @FunctionalInterface
+    private interface EngineCommand {
+        void run() throws Exception;
+    }
+
     /** 进度刷新间隔。200ms 足够让进度条看起来是连续的 */
     private static final long TICK_MS = 200;
 
@@ -133,7 +139,7 @@ public final class PlaybackSession {
     public void play(String trackPath) {
         Object ticket;
         AudioEngine reusable;
-        AudioEngine doomed = null;
+        LoadedTrack doomed = null;
         boolean resume;
         synchronized (lock) {
             ticket = new Object();
@@ -141,7 +147,7 @@ public final class PlaybackSession {
             AudioEngine current = currentEngine();
             reusable = current != null && trackPath.equals(loaded.path()) && current.isUsable() ? current : null;
             if (reusable == null) {
-                doomed = current;
+                doomed = loaded;
                 loaded = null;
                 // 新的一首装载完之前总时长未知，别拿上一首的顶替
                 knownDurationMs = 0;
@@ -152,26 +158,19 @@ public final class PlaybackSession {
             repeat = false;
             state = PlaybackState.Playing;
         }
-        if (doomed != null) {
-            commands.execute(doomed::close);
-        }
+        if (doomed != null) release(doomed);
         // 立刻算作在播：装载慢不是失败，界面不该先显示一会儿停止再跳成播放
         observer.stateChanged(PlaybackState.Playing);
 
         if (reusable != null) {
-            commands.execute(() -> {
-                try {
-                    if (!resume) reusable.rewind();
-                    reusable.play(new EngineEvents(ticket));
-                } catch (Throwable t) {
-                    soundFailed(ticket, trackPath, t);
-                    return;
-                }
+            enqueue("出声", trackPath, ticket, () -> {
+                if (!resume) reusable.rewind();
+                reusable.play(new EngineEvents(ticket));
                 startTicking(ticket);
             });
             return;
         }
-        commands.execute(() -> load(trackPath, ticket));
+        enqueue("装载", trackPath, ticket, () -> load(trackPath, ticket));
     }
 
     /** 播放与暂停之间切换。按钮用；调用方不必自己判断当前是什么状态 */
@@ -185,33 +184,37 @@ public final class PlaybackSession {
 
     /** 暂停，保留播放位置。Repeat 只在播放中有效，这里一并取消 */
     public void pause() {
-        AudioEngine current;
+        LoadedTrack current;
+        Object ticket;
         synchronized (lock) {
             if (state != PlaybackState.Playing) return;
             state = PlaybackState.Paused;
             repeat = false;
-            current = currentEngine();
+            current = loaded;
+            ticket = generation;
         }
         observer.stateChanged(PlaybackState.Paused);
         // 还在装载：装载完成时看到状态不是"播放中"，就不会出声
         if (current == null) return;
-        commands.execute(() -> {
+        enqueue("暂停", current.path(), ticket, () -> {
             // 界面上的勾已经取消，引擎也要跟着取消，否则界面显示未勾选、引擎还在单曲循环
-            current.setRepeat(false);
-            current.pause();
+            current.engine().setRepeat(false);
+            current.engine().pause();
         });
     }
 
     /** 停止并把进度归零。音频线留着不关——这一首还在手上，再播不必重新读盘 */
     public void stop() {
-        AudioEngine current;
+        LoadedTrack current;
+        Object ticket;
         long duration;
         synchronized (lock) {
             endGeneration();
-            current = currentEngine();
+            current = loaded;
+            ticket = generation;
             duration = knownDurationMs;
         }
-        if (current != null) commands.execute(current::rewind);
+        if (current != null) enqueue("回零", current.path(), ticket, current.engine()::rewind);
         notifyStopped(duration);
     }
 
@@ -220,11 +223,13 @@ public final class PlaybackSession {
      * @param positionMs 目标位置（毫秒）
      */
     public void seek(long positionMs) {
-        AudioEngine current;
+        LoadedTrack current;
+        Object ticket;
         synchronized (lock) {
-            current = currentEngine();
+            current = loaded;
+            ticket = generation;
         }
-        if (current != null) commands.execute(() -> current.seek(positionMs));
+        if (current != null) enqueue("跳转", current.path(), ticket, () -> current.engine().seek(positionMs));
     }
 
     /**
@@ -232,24 +237,48 @@ public final class PlaybackSession {
      * 给"曲库变了"用：同一个路径上的文件可能已经被换掉，缓存里的音频不再作数。
      */
     public void forget() {
-        AudioEngine stale;
+        LoadedTrack stale;
         synchronized (lock) {
             endGeneration();
-            stale = currentEngine();
+            stale = loaded;
             loaded = null;
             knownDurationMs = 0;
         }
-        if (stale != null) commands.execute(stale::close);
+        if (stale != null) release(stale);
     }
 
     /** 单曲循环。只在播放中生效 */
     public void setRepeat(boolean repeat) {
-        AudioEngine current;
+        LoadedTrack current;
+        Object ticket;
         synchronized (lock) {
             this.repeat = repeat;
-            current = currentEngine();
+            current = loaded;
+            ticket = generation;
         }
-        if (current != null) commands.execute(() -> current.setRepeat(repeat));
+        if (current != null) enqueue("切换 Repeat ", current.path(), ticket, () -> current.engine().setRepeat(repeat));
+    }
+
+    /**
+     * 引擎命令都从这里排进队列，执行时出了意外也只在这里接住：写进诊断日志，再走播放失败的收尾。
+     * 要不要提示由 {@link #abandon} 按代际与状态决定，各条命令不必自己判断。
+     * @param what 这条命令叫什么，只写进诊断日志
+     * @param ticket 下这条命令时的代际，即它属于哪一次播放。不属于任何一次的传 null，出了意外只写日志
+     */
+    private void enqueue(String what, String trackPath, Object ticket, EngineCommand command) {
+        commands.execute(() -> {
+            try {
+                command.run();
+            } catch (Throwable t) {
+                Diag.log(what + "失败 " + trackPath, t);
+                abandon(ticket, trackPath, t);
+            }
+        });
+    }
+
+    /** 关掉一条已经不要的引擎。它不属于任何一次播放，关不掉也不能算到后来那一次头上 */
+    private void release(LoadedTrack track) {
+        enqueue("关闭", track.path(), null, track.engine()::close);
     }
 
     /** 装载一首（开帧源与音频线）。要碰音频设备，所以整段都在命令线程上 */
@@ -277,7 +306,7 @@ public final class PlaybackSession {
         }
         if (superseded) {
             // 装载期间已被停止或切歌取代：刚开的那条自己关掉，否则 mixer line 一直泄漏
-            commands.execute(created::close);
+            release(new LoadedTrack(trackPath, created));
             return;
         }
         if (!created.isUsable()) {
@@ -308,7 +337,9 @@ public final class PlaybackSession {
             if (wantRepeat) created.setRepeat(true);
             created.play(new EngineEvents(ticket));
         } catch (Throwable t) {
-            soundFailed(ticket, trackPath, t);
+            // 收尾一次，别把界面留在"播放中"
+            Diag.log("出声失败 " + trackPath, t);
+            abandon(ticket, trackPath, t);
             return;
         }
         startTicking(ticket);
@@ -352,29 +383,27 @@ public final class PlaybackSession {
         }
     }
 
-    /** 出声失败：收尾一次，别把界面留在"播放中" */
-    private void soundFailed(Object ticket, String trackPath, Throwable t) {
-        Diag.log("出声失败 " + trackPath, t);
-        abandon(ticket, trackPath, t);
-    }
-
     /**
      * 播放失败的收尾，各种情况都走这里（装载失败、引擎装载后不可用或读不出总时长、出声失败、播到中途失败、
-     * 出声之后读不出进度）：
+     * 出声之后读不出进度、暂停或跳转之类的引擎命令出了意外）：
      * 回到停止，并把原因报出去。手上那一条（如果有）已经不可用，当场放掉，下次播放重新装载。
      * 已被停止或切歌取代的那一次什么都不做：收尾早已由取代它的那个动作做过，用户也不关心它了。
      */
     private void abandon(Object ticket, String trackPath, Throwable cause) {
-        AudioEngine broken;
+        LoadedTrack broken;
+        boolean alreadyStopped;
         long duration;
         synchronized (lock) {
             if (ticket != generation) return;
+            alreadyStopped = state == PlaybackState.Stopped;
             endGeneration();
-            broken = currentEngine();
+            broken = loaded;
             loaded = null;
             duration = knownDurationMs;
         }
-        if (broken != null) commands.execute(broken::close);
+        if (broken != null) release(broken);
+        // 停止之后引擎回零才出的意外：用户已经要它停了，停止也早就报过，丢掉这条引擎就够了
+        if (alreadyStopped) return;
         notifyStopped(duration);
         observer.playbackFailed(trackPath, reasonOf(cause));
     }
