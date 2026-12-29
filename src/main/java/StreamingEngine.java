@@ -55,7 +55,7 @@ public final class StreamingEngine implements AudioEngine {
     // 音频线是否已经关闭，用来让关闭动作可重复调用
     private volatile boolean closed;
 
-    // 出声失败或播到中途失败过，这条引擎不能再用
+    // 出声、跳转或回零失败过，或者播到中途失败过，这条引擎不能再用
     private volatile boolean failed;
 
     // 按帧读取的数据源，读取与跳转只在 lock 之后动
@@ -416,7 +416,7 @@ public final class StreamingEngine implements AudioEngine {
         return (int) ((bytes / frameSize) * frameSize);
     }
 
-    /** 这条引擎从此不能再用。what 是哪一种播放失败，只写进诊断日志 */
+    /** 这条引擎从此不能再用。what 是哪一步失败的，只写进诊断日志；算不算播放失败由会话决定，用户按停止时的回零失败就不算 */
     private void fail(String what, Throwable t) {
         Diag.log(what, t);
         this.failed = true;
