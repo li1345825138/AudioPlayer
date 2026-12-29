@@ -94,7 +94,7 @@ public class CommandFailureTest {
 
     private static void failureEndsThePlayback(Command command) {
         Expect.section(command + "时抛出异常");
-        Scene scene = new Scene();
+        Scene scene = Scene.midway();
         scene.session.setRepeat(true);
         Expect.isTrue(Await.until(() -> scene.engine.count("repeat=true") == 1), "开着 Repeat");
         command.failOn(scene, new IllegalStateException("线启动不了"));
@@ -169,13 +169,13 @@ public class CommandFailureTest {
 
     private static void stopFailureIsSilent() {
         Expect.section("停止时抛出异常");
-        Scene scene = new Scene();
+        Scene scene = Scene.midway();
         scene.stopFails();
         scene.expectReloads("b.wav");
         scene.expectNoFailure();
 
         Expect.section("停止时抛出异常，再播同一首");
-        Scene same = new Scene();
+        Scene same = Scene.midway();
         same.stopFails();
         same.expectReloads("a.wav");
         same.expectNoFailure();
@@ -183,7 +183,7 @@ public class CommandFailureTest {
 
     private static void stopFailureWhilePausedIsSilent() {
         Expect.section("暂停中停止时抛出异常");
-        Scene scene = new Scene();
+        Scene scene = Scene.midway();
         scene.session.pause();
         scene.stopFails();
         scene.expectReloads("a.wav");
@@ -348,7 +348,7 @@ public class CommandFailureTest {
 
     // ================= 小工具 =================
 
-    /** 一首曲目播到第 30 秒，总长 90 秒 */
+    /** 正播着一首曲目，总长 90 秒 */
     private static final class Scene {
 
         final FakeEngine.Factory engines = new FakeEngine.Factory();
@@ -364,8 +364,14 @@ public class CommandFailureTest {
             engines.durationNext = 90_000;
             session = engines.startPlaying("a.wav", notices);
             engine = engines.at(0);
-            engine.setProgress(30_000, 90_000);
-            Expect.isTrue(Await.until(() -> new Progress(30_000, 90_000).equals(notices.lastProgress())), "播到中途");
+        }
+
+        /** 播到第 30 秒，断言"进度归零"的场景用。要等下一次进度刷新，别的场景不必等 */
+        static Scene midway() {
+            Scene scene = new Scene();
+            scene.engine.setProgress(30_000, 90_000);
+            Expect.isTrue(Await.until(() -> new Progress(30_000, 90_000).equals(scene.notices.lastProgress())), "播到中途");
+            return scene;
         }
 
         /** 做这个动作，让引擎卡在随之而来的命令里。返回的那一段放行它，它随即抛出异常，只抛这一次 */
