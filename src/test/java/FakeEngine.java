@@ -2,6 +2,8 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -38,6 +40,9 @@ final class FakeEngine implements AudioEngine {
     /** 读进度途中要做的事，不为 null 时每次读进度都做一遍 */
     private volatile Runnable duringProgress;
 
+    /** 见 {@link #during} */
+    private final Map<String, Runnable> actions = new ConcurrentHashMap<>();
+
     FakeEngine(String trackPath) {
         this.trackPath = trackPath;
     }
@@ -46,7 +51,7 @@ final class FakeEngine implements AudioEngine {
     public void play(AudioEngine.Listener listener) {
         // 先记监听者再记调用：测试看到"出声了"就可能立刻让它报事
         listeners.add(listener);
-        calls.add("play");
+        called("play");
         Throwable failure = playFailure;
         if (failure != null) {
             // 与生产适配器同一条契约：出声失败之后这条引擎不再可用，调用方不许复用
@@ -57,24 +62,24 @@ final class FakeEngine implements AudioEngine {
 
     @Override
     public void pause() {
-        calls.add("pause");
+        called("pause");
     }
 
     @Override
     public void rewind() {
-        calls.add("rewind");
+        called("rewind");
         progress = new Progress(0, progress.durationMs());
     }
 
     @Override
     public void seek(long positionMs) {
-        calls.add("seek");
+        called("seek");
         progress = new Progress(positionMs, progress.durationMs());
     }
 
     @Override
     public void setRepeat(boolean repeat) {
-        calls.add("repeat=" + repeat);
+        called("repeat=" + repeat);
     }
 
     @Override
@@ -95,7 +100,7 @@ final class FakeEngine implements AudioEngine {
 
     @Override
     public void close() {
-        calls.add("close");
+        called("close");
         usable = false;
     }
 
@@ -159,6 +164,21 @@ final class FakeEngine implements AudioEngine {
         throw (T) cause;
     }
 
+    /**
+     * 之后每次执行这条命令，记进流水之后先跑这一段，在下命令的线程上。可以用来卡住它，或者让它抛出异常（见 {@link #throwAny}）。
+     * 抛了异常也不把这条引擎标成不可用：会话不能指望引擎替它记着。
+     * @param call 流水里的写法，如 "seek"、"repeat=true"
+     */
+    void during(String call, Runnable action) {
+        actions.put(call, action);
+    }
+
+    private void called(String call) {
+        calls.add(call);
+        Runnable action = actions.get(call);
+        if (action != null) action.run();
+    }
+
     void setProgress(long positionMs, long durationMs) {
         this.progress = new Progress(positionMs, durationMs);
     }
@@ -166,6 +186,13 @@ final class FakeEngine implements AudioEngine {
     int count(String call) {
         synchronized (calls) {
             return Collections.frequency(calls, call);
+        }
+    }
+
+    /** 全部调用，按先后顺序 */
+    List<String> calls() {
+        synchronized (calls) {
+            return List.copyOf(calls);
         }
     }
 
