@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
  * 各自为什么见 docs/adr/2026-12-28-output-line-replaceable-in-tests.md，两边要一起改：
  * - 停线让 drain 返回。文档写的是停着的线会让 drain 一直等到重新开始，JDK（DirectAudioDevice）并不等。
  * - 测试可以让 drain 在尾音没放完时返回，见 {@link #giveUpDraining}。文档写的是等到缓冲放空才返回，JDK 见位置不动就不等了。
+ * - 测试可以让音频线拒收数据，见 {@link #refuse}：write 不抛异常，返回已经写入的字节数，之后都返回 0。文档没有说设备失效时会怎样。
  * - 关闭之后 write 返回 0，位置是 0。
  * - write 与 drain 不理会线程中断。
  * - 缓冲恰好是引擎要求的那么大。
@@ -138,9 +139,8 @@ final class FakeLine implements SourceDataLine {
 
     /**
      * 正阻塞着的 drain 立刻返回，不抛异常，缓冲里剩下的仍没有放出来，位置停在 {@link #holdAt} 的那一帧。
-     * 模拟的是设备在尾音里失效、drain 却照常返回的那一种；一直等下去的那一种，holdAt 之后不放行就是。
-     * 出声之前就把 holdAt 定在当时的位置，便是设备还没开始出声：一帧也没有放出来，drain 就返回了。
-     * 只管这一次，之后的 drain 照常等。
+     * 模拟的是设备在尾音里失效，或者出声慢，drain 等不到位置动就先返回了；一直等下去的那一种，holdAt 之后不放行就是。
+     * 只管这一次，之后的 drain 照常等。JDK 不是这样：它放弃过一次，到下一次写入之前都会立刻返回。
      */
     synchronized void giveUpDraining() {
         drainsGivenUp++;
