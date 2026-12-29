@@ -459,11 +459,14 @@ public class MusicControlPanel extends JPanel {
         }
 
         @Override
-        public void progressChanged(Progress progress) {
+        public void progressChanged(Progress reported) {
             SwingUtilities.invokeLater(() -> {
-                model.setDurationMs(progress.durationMs());
+                // 画会话此刻的进度，不画报来的那一个：它排队的时候，排在前面的点击可能已经停止或切歌。
+                // 停止与切歌都在界面线程上按下，所以问到之后、画完之前不会又变
+                Progress current = playback.progress();
+                model.setDurationMs(current.durationMs());
                 // 拖动期间 tick 会自行忽略，不会用后台位置把把手和时间标签拉回去
-                model.tick(progress.positionMs());
+                model.tick(current.positionMs());
                 renderProgress();
             });
         }
