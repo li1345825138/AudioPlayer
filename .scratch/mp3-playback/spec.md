@@ -1,6 +1,6 @@
 # 规格：MP3 播放支持（连同 Maven 构建与播放失败不退出）
 
-Status: ready-for-human
+Status: resolved
 
 - 日期：2026-12-27
 - 术语以根目录 `CONTEXT.md` 为准。本规格里的「帧」一律指 PCM 采样帧，MP3 的压缩单位写作「MP3 帧」。
